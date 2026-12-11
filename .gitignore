@@ -1,0 +1,10 @@
+bin/
+obj/
+.vs/
+.vscode/
+.idea/
+*.user
+*.db
+*.db-shm
+*.db-wal
+appsettings.Development.json

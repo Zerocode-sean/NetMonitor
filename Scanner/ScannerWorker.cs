@@ -1,0 +1,59 @@
+using System.Collections.Concurrent;
+using Microsoft.Extensions.Options;
+using NetMonitor.Data;
+
+namespace NetMonitor.Scanner;
+
+public sealed class ScannerWorker(IOptions<ScannerOptions> options, Store store, ILogger<ScannerWorker> log)
+    : BackgroundService
+{
+    private readonly ScannerOptions _o = options.Value;
+
+    protected override async Task ExecuteAsync(CancellationToken stop)
+    {
+        store.Initialise();
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(_o.IntervalSeconds));
+        int cycle = 0;
+
+        try
+        {
+            do
+            {
+                try
+                {
+                    await ScanOnceAsync(stop);
+                    if (++cycle % 60 == 0) store.RollupAndPrune(_o.RawRetentionDays);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    log.LogError(ex, "Scan failed; will retry next interval");
+                }
+            }
+            while (await timer.WaitForNextTickAsync(stop));
+        }
+        catch (OperationCanceledException) { /* shutting down */ }
+    }
+
+    private async Task ScanOnceAsync(CancellationToken ct)
+    {
+        var started = DateTimeOffset.UtcNow;
+        var ips = SubnetEnumerator.Hosts(_o.Subnet).ToList();
+        var results = new ConcurrentBag<HostResult>();
+
+        await Parallel.ForEachAsync(
+            ips,
+            new ParallelOptions { MaxDegreeOfParallelism = _o.MaxParallelism, CancellationToken = ct },
+            async (ip, token) => results.Add(await HostProber.ProbeAsync(ip, _o, token)));
+
+        // Read ARP after the sweep so the cache is warm for every host that answered.
+        var arp = ArpReader.Read();
+        var finished = DateTimeOffset.UtcNow;
+
+        store.SaveScan(
+            started.ToUnixTimeSeconds(), finished.ToUnixTimeSeconds(),
+            _o.Subnet, ips.Count, results.ToList(), arp, _o.MissesBeforeOffline);
+
+        log.LogInformation("Scan done in {Sec:F1}s: {Up}/{Total} hosts up",
+            (finished - started).TotalSeconds, results.Count(r => r.IsUp), ips.Count);
+    }
+}
