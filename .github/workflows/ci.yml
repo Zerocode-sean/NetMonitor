@@ -46,6 +46,7 @@ jobs:
     - name: Run CodeQL analysis
       uses: github/codeql-action/analyze@v2
       with:
+        checkout_path: ${{ github.workspace }}
         category: 'security'
 
   scan-pr:
