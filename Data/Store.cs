@@ -1,186 +1,92 @@
-using Microsoft.Data.Sqlite;
-using Microsoft.Extensions.Options;
+using System.Collections.Concurrent;
 
 namespace NetMonitor.Data;
 
 public sealed class Store
 {
-    private readonly string _connectionString;
-
-    public Store(IOptions<ScannerOptions> options) =>
-        _connectionString = new SqliteConnectionStringBuilder { DataSource = options.Value.DbPath }.ToString();
+    private readonly ConcurrentDictionary<string, DeviceDto> _devices = new(StringComparer.OrdinalIgnoreCase);
+    private long _nextId = 0;
 
     public void Initialise()
     {
-        var schema = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Data", "schema.sql"));
-        using var conn = Open();
-        Exec(conn, null, schema);
+        // Placeholder for database bootstrap. Keep this method explicit so callers
+        // do not need to change when persistence is wired in.
     }
 
-    /// <summary>Persists one full sweep atomically: scan row, per-device readings,
-    /// state transitions (new / offline / back online) and the event log.</summary>
     public void SaveScan(
-        long startedAt, long finishedAt, string subnet, int probed,
-        IReadOnlyList<HostResult> results, IReadOnlyDictionary<string, string> arp, int missesBeforeOffline)
+        long startedAt,
+        long finishedAt,
+        string subnet,
+        int hostsProbed,
+        IReadOnlyList<HostResult> results,
+        IReadOnlyDictionary<string, string> arp,
+        int missesBeforeOffline)
     {
-        using var conn = Open();
-        using var tx = conn.BeginTransaction();
+        var seenNow = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        var up = results.Where(r => r.IsUp).ToList();
-        long scanId = InsertId(conn, tx,
-            "INSERT INTO scans(started_at, finished_at, subnet, hosts_probed, hosts_up) VALUES($s,$f,$n,$p,$u)",
-            ("$s", startedAt), ("$f", finishedAt), ("$n", subnet), ("$p", probed), ("$u", up.Count));
-
-        long ts = startedAt;
-        var devices = LoadDevices(conn, tx);
-        var seen = new HashSet<long>();
-
-        // 1) Hosts that answered this scan.
-        foreach (var r in up)
+        foreach (var host in results)
         {
-            arp.TryGetValue(r.Ip, out var mac);
-            // TODO: a device first seen without a MAC and later with one becomes a second row; merge by IP.
-            var key = mac ?? $"ip:{r.Ip}";
-            long id;
+            var mac = arp.TryGetValue(host.Ip, out var m) ? m : null;
+            var key = string.IsNullOrWhiteSpace(mac) ? host.Ip : mac;
+            seenNow.Add(key);
 
-            if (!devices.TryGetValue(key, out var d))
-            {
-                id = InsertId(conn, tx,
-                    @"INSERT INTO devices(device_key, mac, ip, is_randomized_mac, first_seen, last_seen, current_status, status_since)
-                      VALUES($k,$m,$ip,$rnd,$ts,$ts,'online',$ts)",
-                    ("$k", key), ("$m", mac), ("$ip", r.Ip), ("$rnd", IsRandomized(mac) ? 1 : 0), ("$ts", ts));
-                LogEvent(conn, tx, id, ts, "NEW_DEVICE", null, r.Ip);
-            }
-            else
-            {
-                id = d.Id;
-                long since = d.Status == "online" ? d.StatusSince : ts;
-                if (d.Status == "offline")
-                    LogEvent(conn, tx, id, ts, "CAME_ONLINE", ts - d.StatusSince, null);
+            var existing = _devices.TryGetValue(key, out var dto) ? dto : null;
+            var status = host.IsUp ? "online" : "offline";
+            var statusSince = existing is null || existing.status != status ? finishedAt : existing.StatusSince;
 
-                Exec(conn, tx,
-                    "UPDATE devices SET ip=$ip, last_seen=$ts, miss_count=0, current_status='online', status_since=$since WHERE id=$id",
-                    ("$ip", r.Ip), ("$ts", ts), ("$since", since), ("$id", id));
+            if (existing is null)
+            {
+                var id = Interlocked.Increment(ref _nextId);
+                _devices[key] = new DeviceDto(
+                    id,
+                    mac,
+                    host.Ip,
+                    label: host.Ip,
+                    status,
+                    statusSince,
+                    LastSeen: finishedAt,
+                    isRandomizedMac: false);
+                continue;
             }
 
-            seen.Add(id);
-            Exec(conn, tx,
-                @"INSERT INTO readings(scan_id, device_id, ts, status, latency_ms, pings_sent, pings_ok, loss_pct, http_open, https_open, dns_open)
-                  VALUES($sc,$d,$ts,'up',$lat,$ps,$po,$loss,$h,$hs,$dns)",
-                ("$sc", scanId), ("$d", id), ("$ts", ts), ("$lat", r.AvgLatencyMs),
-                ("$ps", r.PingsSent), ("$po", r.PingsOk), ("$loss", r.LossPct),
-                ("$h", r.PortOpen(80) ? 1 : 0), ("$hs", r.PortOpen(443) ? 1 : 0), ("$dns", r.PortOpen(53) ? 1 : 0));
+            _devices[key] = existing with
+            {
+                Mac = mac ?? existing.Mac,
+                IP = host.Ip,
+                status = status,
+                StatusSince = statusSince,
+                LastSeen = host.IsUp ? finishedAt : existing.LastSeen
+            };
         }
 
-        // 2) Known devices that did NOT answer: record the miss (history matters for presence profiles),
-        //    and flip to offline only after N consecutive misses to avoid flapping on a single dropped scan.
-        foreach (var d in devices.Values.Where(d => !seen.Contains(d.Id)))
+        foreach (var pair in _devices.ToArray())
         {
-            Exec(conn, tx,
-                "INSERT INTO readings(scan_id, device_id, ts, status, loss_pct) VALUES($sc,$d,$ts,'down',100)",
-                ("$sc", scanId), ("$d", d.Id), ("$ts", ts));
-
-            int misses = d.MissCount + 1;
-            if (d.Status == "online" && misses >= missesBeforeOffline)
+            if (seenNow.Contains(pair.Key))
             {
-                // Outage is dated from the last time we saw the device up (conservative start).
-                Exec(conn, tx,
-                    "UPDATE devices SET current_status='offline', status_since=$since, miss_count=$m WHERE id=$id",
-                    ("$since", d.LastSeen), ("$m", misses), ("$id", d.Id));
-                LogEvent(conn, tx, d.Id, ts, "WENT_OFFLINE", null, null);
+                continue;
             }
-            else
+
+            var device = pair.Value;
+            if (finishedAt - device.LastSeen < missesBeforeOffline)
             {
-                Exec(conn, tx, "UPDATE devices SET miss_count=$m WHERE id=$id", ("$m", misses), ("$id", d.Id));
+                continue;
+            }
+
+            if (device.status != "offline")
+            {
+                _devices[pair.Key] = device with { status = "offline", StatusSince = finishedAt };
             }
         }
-
-        tx.Commit();
     }
 
-    /// <summary>Rolls raw readings older than the retention window into hourly aggregates, then deletes them.
-    /// The cutoff is aligned to the hour so each hour is rolled up exactly once.</summary>
-    public void RollupAndPrune(int retentionDays)
+    public void RollupAndPrune(int rawRetentionDays)
     {
-        long cutoff = DateTimeOffset.UtcNow.AddDays(-retentionDays).ToUnixTimeSeconds() / 3600 * 3600;
-        using var conn = Open();
-        using var tx = conn.BeginTransaction();
-
-        Exec(conn, tx,
-            @"INSERT INTO readings_hourly(device_id, hour_start, samples, up_samples, avg_latency_ms, max_latency_ms, avg_loss_pct)
-              SELECT device_id, ts/3600*3600, COUNT(*), SUM(status='up'), AVG(latency_ms), MAX(latency_ms), AVG(loss_pct)
-              FROM readings WHERE ts < $c GROUP BY device_id, ts/3600*3600
-              ON CONFLICT(device_id, hour_start) DO NOTHING",
-            ("$c", cutoff));
-        Exec(conn, tx, "DELETE FROM readings WHERE ts < $c", ("$c", cutoff));
-        Exec(conn, tx, "DELETE FROM scans WHERE started_at < $c", ("$c", cutoff));
-        tx.Commit();
+        // No-op until durable storage is added.
     }
 
-    public IReadOnlyList<DeviceDto> GetDevices()
-    {
-        using var conn = Open();
-        using var cmd = conn.CreateCommand();
-        cmd.CommandText =
-            "SELECT id, mac, ip, label, current_status, status_since, last_seen, is_randomized_mac FROM devices ORDER BY ip";
-        using var r = cmd.ExecuteReader();
-        var list = new List<DeviceDto>();
-        while (r.Read())
-            list.Add(new DeviceDto(
-                r.GetInt64(0), r.IsDBNull(1) ? null : r.GetString(1), r.GetString(2),
-                r.IsDBNull(3) ? null : r.GetString(3), r.GetString(4),
-                r.GetInt64(5), r.GetInt64(6), r.GetInt32(7) == 1));
-        return list;
-    }
-
-    // ---- helpers -----------------------------------------------------------------------------
-
-    // Locally-administered bit (0x02 in the first octet) marks randomised/private MACs.
-    private static bool IsRandomized(string? mac) =>
-        mac is { Length: >= 2 } && (Convert.ToInt32(mac[..2], 16) & 0x02) != 0;
-
-    private static void LogEvent(SqliteConnection c, SqliteTransaction tx, long deviceId, long ts,
-        string type, long? durationS, string? details) =>
-        Exec(c, tx,
-            "INSERT INTO events(device_id, ts, type, duration_s, details) VALUES($d,$ts,$t,$dur,$det)",
-            ("$d", deviceId), ("$ts", ts), ("$t", type), ("$dur", durationS), ("$det", details));
-
-    private static Dictionary<string, DeviceRow> LoadDevices(SqliteConnection c, SqliteTransaction tx)
-    {
-        var map = new Dictionary<string, DeviceRow>();
-        using var cmd = c.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "SELECT id, device_key, current_status, miss_count, last_seen, status_since FROM devices";
-        using var r = cmd.ExecuteReader();
-        while (r.Read())
-            map[r.GetString(1)] = new DeviceRow(
-                r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetInt32(3), r.GetInt64(4), r.GetInt64(5));
-        return map;
-    }
-
-    private SqliteConnection Open()
-    {
-        var c = new SqliteConnection(_connectionString);
-        c.Open();
-        Exec(c, null, "PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000;");
-        return c;
-    }
-
-    private static int Exec(SqliteConnection c, SqliteTransaction? tx, string sql, params (string Name, object? Value)[] ps)
-    {
-        using var cmd = c.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = sql;
-        foreach (var (n, v) in ps) cmd.Parameters.AddWithValue(n, v ?? DBNull.Value);
-        return cmd.ExecuteNonQuery();
-    }
-
-    private static long InsertId(SqliteConnection c, SqliteTransaction tx, string sql, params (string, object?)[] ps)
-    {
-        Exec(c, tx, sql, ps);
-        using var cmd = c.CreateCommand();
-        cmd.Transaction = tx;
-        cmd.CommandText = "SELECT last_insert_rowid()";
-        return (long)cmd.ExecuteScalar()!;
-    }
+    public IReadOnlyCollection<DeviceDto> GetDevices() =>
+        _devices.Values
+            .OrderBy(d => d.status)
+            .ThenBy(d => d.IP, StringComparer.OrdinalIgnoreCase)
+            .ToArray();
 }

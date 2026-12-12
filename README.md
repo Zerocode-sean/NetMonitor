@@ -1,7 +1,7 @@
 # NetMonitor
 
 Free, web-based LAN discovery, status monitoring and predictive fault detection for small
-networks (diploma project, Technical University of Kenya).
+networks.
 
 ## Stack
 C# / .NET 8, ASP.NET Core, SQLite (Microsoft.Data.Sqlite), HTML/CSS/JS dashboard (planned), ML.NET (planned).

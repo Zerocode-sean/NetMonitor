@@ -2,20 +2,24 @@ namespace NetMonitor;
 
 public sealed class ScannerOptions
 {
-    public string Subnet { get; set; } = "192.168.1.0/24";
-    public int IntervalSeconds { get; set; } = 60;
-    public int PingsPerHost { get; set; } = 3;
-    public int PingTimeoutMs { get; set; } = 1000;
-    public int PortTimeoutMs { get; set; } = 500;
-    public int[] Ports { get; set; } = [80, 443, 53];
+  public string Subnet { get; set; } = "10.113.186.86/24";
+  public int IntervalSeconds { get; set; } = 60;
+  public int PingsPerHost { get; set; } = 3;
+  public int PingTimeoutMs { get; set; } = 1000;
+  public int PortTimeoutMs { get; set; } = 500;
+  public int[] Ports { get; set; } = [ 22, 80, 443 ];
     public int MaxParallelism { get; set; } = 64;
-    /// <summary>Consecutive missed scans before a device is declared offline (debounce).</summary>
-    public int MissesBeforeOffline { get; set; } = 2;
-    public int RawRetentionDays { get; set; } = 14;
-    public string DbPath { get; set; } = "netmonitor.db";
+  /// <summary>Consecutive missed scans before a device is declared offline (debounce).</summary>
+  public int MissesBeforeOffline { get; set; } = 2;
+  public int RawRetentionDays { get; set; } = 14;
+  public string DbPath { get; set; } = "netmonitor.db";
 }
 
 /// <param name="Alive">Host answered the TCP probe (open OR actively refused). A refusal proves the host is up.</param>
+/// <param name="Ms">The time taken for the operation in milliseconds.</param>
+/// <param name="open">Indicates if the port is open.</param>
+
+
 public sealed record PortResult(int Port, bool Open, bool Alive, double Ms);
 
 public sealed record HostResult(
@@ -31,8 +35,7 @@ public sealed record HostResult(
     public bool PortOpen(int port) => Ports.Any(p => p.Port == port && p.Open);
 }
 
-public sealed record DeviceRow(long Id, string Key, string Status, int MissCount, long LastSeen, long StatusSince);
-
 public sealed record DeviceDto(
-    long Id, string? Mac, string Ip, string? Label, string Status,
-    long StatusSince, long LastSeen, bool IsRandomizedMac);
+    long Id, string ? Mac , string  IP,  string ? label, string status, 
+    long StatusSince, long LastSeen, bool isRandomizedMac
+);
