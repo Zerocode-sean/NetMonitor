@@ -49,3 +49,28 @@ public sealed record ReadingDto(
 public sealed record EventDto(
     long Id, long DeviceId, string DeviceName, string Ip,
     long Ts, string Type, long? DurationS, string? Details);
+
+/// <summary>Tuning for the latency anomaly detector. Every value has a default; the "Analysis" section
+/// of appsettings.json is optional.</summary>
+public sealed class AnalysisOptions
+{
+    /// <summary>EWMA smoothing factor: higher adapts faster to new latency levels.</summary>
+    public double Alpha { get; set; } = 0.1;
+    /// <summary>A reading counts as abnormal when it is at least this many standard deviations above baseline.</summary>
+    public double ZThreshold { get; set; } = 3.0;
+    /// <summary>How many consecutive abnormal readings are needed before alerting (filters one-off spikes).</summary>
+    public int ConsecutiveSamples { get; set; } = 3;
+    /// <summary>Minimum baseline readings before a device is analysed at all.</summary>
+    public int MinBaselineSamples { get; set; } = 30;
+    public int HistoryHours { get; set; } = 24;
+    /// <summary>Smallest standard deviation used, in ms, so tiny wired-LAN jitter cannot cause alerts.</summary>
+    public double MinStdMs { get; set; } = 1.0;
+    /// <summary>Standard deviation is also never below this fraction of the baseline mean.</summary>
+    public double RelativeStdFloor { get; set; } = 0.15;
+    /// <summary>After an alert, the same device is not alerted again for this long.</summary>
+    public int CooldownMinutes { get; set; } = 10;
+}
+
+public sealed record PredictionDto(
+    long Id, long? DeviceId, string? DeviceName, long Ts, string Kind,
+    double? RiskScore, string? RiskLevel, string? DetailsJson, bool Acknowledged);

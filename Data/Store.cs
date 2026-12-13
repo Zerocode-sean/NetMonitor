@@ -158,14 +158,17 @@ public sealed class Store
             counts.Scans, counts.Readings);
     }
 
-    /// <summary>Raw readings for one device over the last N hours (oldest first), capped for safety.</summary>
+    /// <summary>Readings for one device over the last N hours, oldest first. If more than the cap exist,
+    /// the newest are kept.</summary>
     public IReadOnlyList<ReadingDto> GetHistory(long deviceId, int hours, int limit = 5000)
     {
         long since = DateTimeOffset.UtcNow.AddHours(-hours).ToUnixTimeSeconds();
         using var conn = Open();
         return Query(conn,
-            @"SELECT ts, status, latency_ms, loss_pct, http_open, https_open, dns_open
-              FROM readings WHERE device_id=$d AND ts>=$s ORDER BY ts LIMIT $l",
+            @"SELECT ts, status, latency_ms, loss_pct, http_open, https_open, dns_open FROM (
+                  SELECT ts, status, latency_ms, loss_pct, http_open, https_open, dns_open
+                  FROM readings WHERE device_id=$d AND ts>=$s ORDER BY ts DESC LIMIT $l
+              ) ORDER BY ts",
             r => new ReadingDto(
                 r.GetInt64(0), r.GetString(1), NullableDouble(r, 2), NullableDouble(r, 3),
                 NullableBool(r, 4), NullableBool(r, 5), NullableBool(r, 6)),
@@ -184,6 +187,43 @@ public sealed class Store
             r => new EventDto(
                 r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetInt64(4), r.GetString(5),
                 r.IsDBNull(6) ? null : r.GetInt64(6), r.IsDBNull(7) ? null : r.GetString(7)),
+            deviceId is null
+                ? new (string, object?)[] { ("$l", limit) }
+                : new (string, object?)[] { ("$l", limit), ("$d", deviceId) });
+    }
+
+    public void InsertPrediction(long? deviceId, long ts, string kind, double? score, string? level, string? detailsJson)
+    {
+        using var conn = Open();
+        Exec(conn, null,
+            @"INSERT INTO predictions(device_id, ts, kind, risk_score, risk_level, details_json)
+              VALUES($d,$ts,$k,$s,$l,$j)",
+            ("$d", deviceId), ("$ts", ts), ("$k", kind), ("$s", score), ("$l", level), ("$j", detailsJson));
+    }
+
+    /// <summary>True if an alert of this kind already exists for the device since the given time (cooldown check).</summary>
+    public bool HasRecentPrediction(long deviceId, string kind, long sinceTs)
+    {
+        using var conn = Open();
+        return Query(conn,
+            "SELECT 1 FROM predictions WHERE device_id=$d AND kind=$k AND ts>=$s LIMIT 1",
+            r => r.GetInt64(0),
+            ("$d", deviceId), ("$k", kind), ("$s", sinceTs)).Count > 0;
+    }
+
+    public IReadOnlyList<PredictionDto> GetPredictions(int limit, long? deviceId)
+    {
+        using var conn = Open();
+        var where = deviceId is null ? "" : "WHERE p.device_id=$d";
+        return Query(conn,
+            $@"SELECT p.id, p.device_id, COALESCE(d.label, d.ip), p.ts, p.kind, p.risk_score, p.risk_level,
+                      p.details_json, p.acknowledged
+               FROM predictions p LEFT JOIN devices d ON d.id = p.device_id {where}
+               ORDER BY p.ts DESC, p.id DESC LIMIT $l",
+            r => new PredictionDto(
+                r.GetInt64(0), r.IsDBNull(1) ? null : r.GetInt64(1), r.IsDBNull(2) ? null : r.GetString(2),
+                r.GetInt64(3), r.GetString(4), NullableDouble(r, 5),
+                r.IsDBNull(6) ? null : r.GetString(6), r.IsDBNull(7) ? null : r.GetString(7), r.GetInt64(8) != 0),
             deviceId is null
                 ? new (string, object?)[] { ("$l", limit) }
                 : new (string, object?)[] { ("$l", limit), ("$d", deviceId) });

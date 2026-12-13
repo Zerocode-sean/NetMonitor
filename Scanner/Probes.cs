@@ -37,9 +37,9 @@ public static class SubnetEnumerator
 
 public static class PingProbe
 {
-    // NOTE: PingReply.RoundtripTime has 1 ms resolution, so most LAN replies read 0-1 ms.
-    // That is too coarse for z-score anomaly detection on wired links; switch to Stopwatch
-    // timing (or average several pings) before building the prediction engine.
+    // Latency is timed with a Stopwatch around the send, because PingReply.RoundtripTime only has 1 ms
+    // resolution (most LAN replies read 0 or 1). The figure includes a little local overhead, but it is
+    // consistent from scan to scan, which is what anomaly detection needs.
     public static async Task<(int Sent, int Ok, double? AvgMs)> RunAsync(
         IPAddress ip, int count, int timeoutMs, CancellationToken ct)
     {
@@ -52,11 +52,12 @@ public static class PingProbe
             ct.ThrowIfCancellationRequested();
             try
             {
+                long started = Stopwatch.GetTimestamp();
                 var reply = await ping.SendPingAsync(ip, timeoutMs);
                 if (reply.Status == IPStatus.Success)
                 {
                     ok++;
-                    total += reply.RoundtripTime;
+                    total += Stopwatch.GetElapsedTime(started).TotalMilliseconds;
                 }
             }
             catch (PingException) { /* unreachable / blocked: counts as lost */ }

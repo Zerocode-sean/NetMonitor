@@ -2,11 +2,13 @@ using System.Collections.Concurrent;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using Microsoft.Extensions.Options;
+using NetMonitor.Analysis;
 using NetMonitor.Data;
 
 namespace NetMonitor.Scanner;
 
-public sealed class ScannerWorker(IOptions<ScannerOptions> options, Store store, ILogger<ScannerWorker> log)
+public sealed class ScannerWorker(
+    IOptions<ScannerOptions> options, Store store, LatencyAnalyzer analyzer, ILogger<ScannerWorker> log)
     : BackgroundService
 {
     private readonly ScannerOptions _o = options.Value;
@@ -57,6 +59,10 @@ public sealed class ScannerWorker(IOptions<ScannerOptions> options, Store store,
         store.SaveScan(
             started.ToUnixTimeSeconds(), finished.ToUnixTimeSeconds(),
             _o.Subnet, ips.Count, results.ToList(), arp, _o.MissesBeforeOffline);
+
+        // Look for abnormal latency now that this scan's readings are saved.
+        int alerts = analyzer.Analyze(started.ToUnixTimeSeconds());
+        if (alerts > 0) log.LogWarning("{Count} latency anomaly alert(s) raised", alerts);
 
         log.LogInformation("Scan done in {Sec:F1}s: {Up}/{Total} hosts up",
             (finished - started).TotalSeconds, results.Count(r => r.IsUp), ips.Count);

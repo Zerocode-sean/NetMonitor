@@ -13,6 +13,8 @@
   table { border-collapse: collapse; width: 100%; }
   th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid #8883; }
   .online { color: #1a9f4b; } .offline { color: #d33; }
+  .High { color: #d33; font-weight: 600; } .Medium { color: #d80; } .Low { color: #888; }
+  h2 { margin-top: 2rem; }
   .wrap { overflow-x: auto; }
 </style>
 </head>
@@ -25,15 +27,23 @@
     <tbody id="rows"></tbody>
   </table>
 </div>
+<h2>Alerts</h2>
+<div class="wrap">
+  <table>
+    <thead><tr><th>Time</th><th>Device</th><th>Level</th><th>What happened</th></tr></thead>
+    <tbody id="alerts"></tbody>
+  </table>
+</div>
 <script>
 const fmt = s => new Date(s * 1000).toLocaleString();
 const td = (text, cls) => { const e = document.createElement('td'); e.textContent = text; if (cls) e.className = cls; return e; };
 
 async function refresh() {
   try {
-    const [sum, devs] = await Promise.all([
+    const [sum, devs, preds] = await Promise.all([
       fetch('/api/summary').then(r => r.json()),
-      fetch('/api/devices').then(r => r.json())
+      fetch('/api/devices').then(r => r.json()),
+      fetch('/api/predictions?limit=10').then(r => r.json())
     ]);
     const cards = document.getElementById('cards');
     cards.replaceChildren();
@@ -50,6 +60,22 @@ async function refresh() {
       tr.append(td(d.label || d.ip), td(d.mac ? d.mac + (d.isRandomizedMac ? ' (random)' : '') : '-'),
                 td(d.status, d.status), td(fmt(d.statusSince)), td(fmt(d.lastSeen)));
       rows.append(tr);
+    }
+    const alerts = document.getElementById('alerts');
+    alerts.replaceChildren();
+    if (preds.length === 0) {
+      const tr = document.createElement('tr'); tr.append(td('No alerts yet')); alerts.append(tr);
+    }
+    for (const p of preds) {
+      let text = p.kind;
+      try {
+        const d = JSON.parse(p.detailsJson);
+        if (p.kind === 'LATENCY_ANOMALY')
+          text = `Latency ${d.recentMs.join(', ')} ms vs baseline ${d.baselineMeanMs} ms (z ${d.zScores.join(', ')})`;
+      } catch { /* leave the kind as the text */ }
+      const tr = document.createElement('tr');
+      tr.append(td(fmt(p.ts)), td(p.deviceName || '-'), td(p.riskLevel || '-', p.riskLevel), td(text));
+      alerts.append(tr);
     }
   } catch (e) { console.error(e); }
 }
