@@ -131,8 +131,8 @@ has, the baseline, the latest z-scores, and the reason it did not alert.
 
 ## Roadmap
 
-- [x] Sub-millisecond latency timing
-- [x] Latency anomaly detection (EWMA and z-score)
+- [✅] Sub-millisecond latency timing
+- [✅] Latency anomaly detection (EWMA and z-score)
 - [ ] Fault-risk score (loss, flapping, latency trend, recent downtime)
 - [ ] Presence forecast and congestion warning
 - [ ] Fault-injection tests and precision/recall/false-alarm evaluation
