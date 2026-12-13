@@ -25,6 +25,6 @@ jobs:
 
       - uses: github/codeql-action/init@v4
         with:
-          languages: "/language:csharp"
+          languages: csharp
 
       
