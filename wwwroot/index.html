@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NetMonitor</title>
+<style>
+  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
+  body { margin: 0; padding: 1rem; max-width: 60rem; margin-inline: auto; }
+  .cards { display: flex; gap: .75rem; flex-wrap: wrap; margin: 1rem 0; }
+  .card { border: 1px solid #8884; border-radius: .5rem; padding: .6rem 1rem; min-width: 7rem; }
+  .card b { display: block; font-size: 1.5rem; }
+  table { border-collapse: collapse; width: 100%; }
+  th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid #8883; }
+  .online { color: #1a9f4b; } .offline { color: #d33; }
+  .wrap { overflow-x: auto; }
+</style>
+</head>
+<body>
+<h1>NetMonitor</h1>
+<div class="cards" id="cards"></div>
+<div class="wrap">
+  <table>
+    <thead><tr><th>IP</th><th>MAC</th><th>Status</th><th>Since</th><th>Last seen</th></tr></thead>
+    <tbody id="rows"></tbody>
+  </table>
+</div>
+<script>
+const fmt = s => new Date(s * 1000).toLocaleString();
+const td = (text, cls) => { const e = document.createElement('td'); e.textContent = text; if (cls) e.className = cls; return e; };
+
+async function refresh() {
+  try {
+    const [sum, devs] = await Promise.all([
+      fetch('/api/summary').then(r => r.json()),
+      fetch('/api/devices').then(r => r.json())
+    ]);
+    const cards = document.getElementById('cards');
+    cards.replaceChildren();
+    for (const [label, value] of [['Devices', sum.totalDevices], ['Online', sum.online], ['Offline', sum.offline],
+                                  ['Scans', sum.totalScans], ['Last scan', sum.lastScanAt ? fmt(sum.lastScanAt) : '-']]) {
+      const c = document.createElement('div'); c.className = 'card';
+      const b = document.createElement('b'); b.textContent = value;
+      c.append(b, label); cards.append(c);
+    }
+    const rows = document.getElementById('rows');
+    rows.replaceChildren();
+    for (const d of devs) {
+      const tr = document.createElement('tr');
+      tr.append(td(d.label || d.ip), td(d.mac ? d.mac + (d.isRandomizedMac ? ' (random)' : '') : '-'),
+                td(d.status, d.status), td(fmt(d.statusSince)), td(fmt(d.lastSeen)));
+      rows.append(tr);
+    }
+  } catch (e) { console.error(e); }
+}
+refresh(); setInterval(refresh, 10000);
+</script>
+</body>
+</html>

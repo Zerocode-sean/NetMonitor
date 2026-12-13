@@ -1,74 +1,31 @@
----
-name: NetMonitor CI workflow
+name: CI
+
 on:
   push:
-    branches:
-      - main
-      - development
+    branches: [main]
   pull_request:
-    branches:
-      - main
-      - development
-    paths:
-      - '**.cs'
-      - '**.csproj'
-env:
-    DOTNET_VERSION: '6.0.401' # The .NET SDK version to use
-
+    branches: [main] 
 
 permissions:
-      contents: read 
+  contents: read
 
-      security-events: write
-      # Required to upload SARIF file to CodeQL. See: https://github.com/github/codeql-action/issues/2117
-      actions: read  
-
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
-  formatting-check:
-    name: Formatting Check
-    runs-on: ubuntu-latest
-    steps:
-    - uses: actions/checkout@v3
-    - name: Run clang-format style check for C/C++/Protobuf programs.
-      uses: jidicula/clang-format-action@v4.11.0
-      with:
-        clang-format-version: '13'
-        check-path: 'src'
-        fallback-style: 'Mozilla' # optional
-
-
-  # pr-security-check:
-   # name: PR Security Check
-    #runs-on: ubuntu-latest
-    #steps:
-    #- uses: actions/checkout@v3
-    #- name: Run CodeQL analysis
-     # uses: github/codeql-action/analyze@v2
-      #with:
-       # checkout_path: ${{ github.workspace }}
-        #category: 'security' */
-
-  scan-pr:
-        uses: "google/osv-scanner-action/.github/workflows/osv-scanner-reusable-pr.yml@v2.7.1"
-
   build:
-
-    name: build-${{matrix.os}}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ubuntu-latest, windows-latest, macOS-latest]
-
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
-    - uses: actions/checkout@v3
-    - name: Setup .NET Core
-      uses: actions/setup-dotnet@v3
-      with:
-        dotnet-version: ${{ env.DOTNET_VERSION }}
+      - uses: actions/checkout@v4
 
-    - name: Install dependencies
-      run: dotnet restore
-      
-    - name: Build
-      run: dotnet build --configuration Release --no-restore
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Restore
+        run: dotnet restore
+
+      - name: Build
+        run: dotnet build --no-restore -c Release

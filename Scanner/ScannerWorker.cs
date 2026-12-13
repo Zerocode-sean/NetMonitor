@@ -1,4 +1,6 @@
 using System.Collections.Concurrent;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using Microsoft.Extensions.Options;
 using NetMonitor.Data;
 
@@ -37,7 +39,10 @@ public sealed class ScannerWorker(IOptions<ScannerOptions> options, Store store,
     private async Task ScanOnceAsync(CancellationToken ct)
     {
         var started = DateTimeOffset.UtcNow;
-        var ips = SubnetEnumerator.Hosts(_o.Subnet).ToList();
+        // The machine running the scanner always answers its own pings, so it would never show
+        // as offline and would hide real outages. Exclude this machine's own addresses.
+        var self = LocalAddresses();
+        var ips = SubnetEnumerator.Hosts(_o.Subnet).Where(ip => !self.Contains(ip.ToString())).ToList();
         var results = new ConcurrentBag<HostResult>();
 
         await Parallel.ForEachAsync(
@@ -56,4 +61,12 @@ public sealed class ScannerWorker(IOptions<ScannerOptions> options, Store store,
         log.LogInformation("Scan done in {Sec:F1}s: {Up}/{Total} hosts up",
             (finished - started).TotalSeconds, results.Count(r => r.IsUp), ips.Count);
     }
+
+    private static HashSet<string> LocalAddresses() =>
+        NetworkInterface.GetAllNetworkInterfaces()
+            .Where(n => n.OperationalStatus == OperationalStatus.Up)
+            .SelectMany(n => n.GetIPProperties().UnicastAddresses)
+            .Where(a => a.Address.AddressFamily == AddressFamily.InterNetwork)
+            .Select(a => a.Address.ToString())
+            .ToHashSet();
 }

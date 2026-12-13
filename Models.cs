@@ -36,3 +36,16 @@ public sealed record DeviceRow(long Id, string Key, string Status, int MissCount
 public sealed record DeviceDto(
     long Id, string? Mac, string Ip, string? Label, string Status,
     long StatusSince, long LastSeen, bool IsRandomizedMac);
+
+public sealed record SummaryDto(
+    int TotalDevices, int Online, int Offline,
+    long? LastScanAt, long? LastScanDurationSec, int LastScanHostsUp,
+    long TotalScans, long TotalReadings);
+
+public sealed record ReadingDto(
+    long Ts, string Status, double? LatencyMs, double? LossPct,
+    bool? HttpOpen, bool? HttpsOpen, bool? DnsOpen);
+
+public sealed record EventDto(
+    long Id, long DeviceId, string DeviceName, string Ip,
+    long Ts, string Type, long? DurationS, string? Details);

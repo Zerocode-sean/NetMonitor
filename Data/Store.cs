@@ -133,6 +133,62 @@ public sealed class Store
         return list;
     }
 
+
+    public SummaryDto GetSummary()
+    {
+        using var conn = Open();
+
+        var dev = Query(conn,
+            "SELECT COUNT(*), COALESCE(SUM(current_status='online'),0) FROM devices",
+            r => (Total: (int)r.GetInt64(0), Online: (int)r.GetInt64(1))).First();
+
+        var lastRows = Query(conn,
+            "SELECT started_at, finished_at, hosts_up FROM scans ORDER BY id DESC LIMIT 1",
+            r => (At: r.GetInt64(0), Dur: r.GetInt64(1) - r.GetInt64(0), Up: (int)r.GetInt64(2)));
+        bool hasLast = lastRows.Count > 0;
+        var last = hasLast ? lastRows[0] : (At: 0L, Dur: 0L, Up: 0);
+
+        var counts = Query(conn,
+            "SELECT (SELECT COUNT(*) FROM scans), (SELECT COUNT(*) FROM readings)",
+            r => (Scans: r.GetInt64(0), Readings: r.GetInt64(1))).First();
+
+        return new SummaryDto(
+            dev.Total, dev.Online, dev.Total - dev.Online,
+            hasLast ? last.At : null, hasLast ? last.Dur : null, last.Up,
+            counts.Scans, counts.Readings);
+    }
+
+    /// <summary>Raw readings for one device over the last N hours (oldest first), capped for safety.</summary>
+    public IReadOnlyList<ReadingDto> GetHistory(long deviceId, int hours, int limit = 5000)
+    {
+        long since = DateTimeOffset.UtcNow.AddHours(-hours).ToUnixTimeSeconds();
+        using var conn = Open();
+        return Query(conn,
+            @"SELECT ts, status, latency_ms, loss_pct, http_open, https_open, dns_open
+              FROM readings WHERE device_id=$d AND ts>=$s ORDER BY ts LIMIT $l",
+            r => new ReadingDto(
+                r.GetInt64(0), r.GetString(1), NullableDouble(r, 2), NullableDouble(r, 3),
+                NullableBool(r, 4), NullableBool(r, 5), NullableBool(r, 6)),
+            ("$d", deviceId), ("$s", since), ("$l", limit));
+    }
+
+    /// <summary>Most recent state-change events, newest first; optionally for a single device.</summary>
+    public IReadOnlyList<EventDto> GetEvents(int limit, long? deviceId)
+    {
+        using var conn = Open();
+        var where = deviceId is null ? "" : "WHERE e.device_id=$d";
+        return Query(conn,
+            $@"SELECT e.id, e.device_id, COALESCE(d.label, d.ip), d.ip, e.ts, e.type, e.duration_s, e.details
+               FROM events e JOIN devices d ON d.id = e.device_id {where}
+               ORDER BY e.ts DESC, e.id DESC LIMIT $l",
+            r => new EventDto(
+                r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.GetString(3), r.GetInt64(4), r.GetString(5),
+                r.IsDBNull(6) ? null : r.GetInt64(6), r.IsDBNull(7) ? null : r.GetString(7)),
+            deviceId is null
+                ? new (string, object?)[] { ("$l", limit) }
+                : new (string, object?)[] { ("$l", limit), ("$d", deviceId) });
+    }
+
     // ---- helpers -----------------------------------------------------------------------------
 
     // Locally-administered bit (0x02 in the first octet) marks randomised/private MACs.
@@ -183,4 +239,19 @@ public sealed class Store
         cmd.CommandText = "SELECT last_insert_rowid()";
         return (long)cmd.ExecuteScalar()!;
     }
+
+    private static List<T> Query<T>(SqliteConnection c, string sql, Func<SqliteDataReader, T> map,
+        params (string Name, object? Value)[] ps)
+    {
+        using var cmd = c.CreateCommand();
+        cmd.CommandText = sql;
+        foreach (var (n, v) in ps) cmd.Parameters.AddWithValue(n, v ?? DBNull.Value);
+        using var r = cmd.ExecuteReader();
+        var list = new List<T>();
+        while (r.Read()) list.Add(map(r));
+        return list;
+    }
+
+    private static double? NullableDouble(SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetDouble(i);
+    private static bool? NullableBool(SqliteDataReader r, int i) => r.IsDBNull(i) ? null : r.GetInt64(i) != 0;
 }
