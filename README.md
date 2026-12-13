@@ -15,7 +15,7 @@ online, and stores their history so faults can be predicted before they cause an
 ## Quick start
 
 ```bash
-git clone <your-repo-url>
+git clone https://github.com/Zerocode-sean/NetMonitor.git
 cd NetMonitor
 ```
 
@@ -32,12 +32,12 @@ The first scan takes about 10 seconds. A `netmonitor.db` file is created next to
 Stop the app with `Ctrl+C`.
 
 ### Finding your subnet
-
+```
 - Windows: run `ipconfig`, find the active adapter, and note its IPv4 address and subnet mask.
 - Linux: run `ip -4 addr`.
-
-If your address is `192.168.1.25` with mask `255.255.255.0`, the subnet is `192.168.1.0/24`.
-Prefixes from `/22` to `/30` are accepted, which keeps a scan bounded (at most about 1,000 addresses).
+```
+*** If your address is `192.168.1.25` with mask `255.255.255.0`, the subnet is `192.168.1.0/24`.
+Prefixes from `/22` to `/30` are accepted, which keeps a scan bounded (at most about 1,000 addresses).****
 
 ## Configuration
 
@@ -73,19 +73,6 @@ The web server address is set by `Urls` in the same file. It defaults to `http:/
 dashboard reachable from other machines on the network and has no login. For local-only access use
 `http://127.0.0.1:5080`.
 
-## API
-
-| Endpoint | Returns |
-|---|---|---|
-| `GET /api/summary` | Device counts, last scan time, scan and reading totals |
-| `GET /api/devices` | Every known device with status, IP, MAC, and last-seen time |
-| `GET /api/devices/{id}/history?hours=24` | Readings for one device (latency, loss, open ports), up to 336 hours |
-| `GET /api/events?limit=50&deviceId=` | New-device, went-offline, and came-online log, including outage length |
-
-| `GET /api/devices/{id}/analysis` | What the latency detector currently sees for one device: readings so far, baseline, z-scores, and why it did or did not alert |
-| `GET /api/predictions?limit=50&deviceId=` | Alerts with risk level, score, and the inputs that triggered them |
-
-All timestamps are UTC Unix seconds.
 
 ## How it works
 
