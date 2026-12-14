@@ -2,7 +2,7 @@ namespace NetMonitor;
 
 public sealed class ScannerOptions
 {
-    public string Subnet { get; set; } = "192.168.1.0/24";
+    public string Subnet { get; set; } = "auto";
     public int IntervalSeconds { get; set; } = 60;
     public int PingsPerHost { get; set; } = 3;
     public int PingTimeoutMs { get; set; } = 1000;
@@ -21,12 +21,16 @@ public sealed record PortResult(int Port, bool Open, bool Alive, double Ms);
 public sealed record HostResult(
     string Ip, int PingsSent, int PingsOk, double? AvgLatencyMs, IReadOnlyList<PortResult> Ports)
 {
-    /// <summary>Up if it answers ping OR responds on any TCP port (catches hosts that block ICMP).</summary>
-    public bool IsUp => PingsOk > 0 || Ports.Any(p => p.Alive);
+    /// <summary>Up if it answers ping or accepts a TCP connection. A refused connection (RST) only counts when the
+    /// ARP table also has an entry for the address, i.e. the host is on our own network segment. Without that
+    /// check, a firewall, VPN or carrier network that refuses connections to unreachable addresses would make
+    /// every address look alive.</summary>
+    public bool IsUpGiven(IReadOnlyDictionary<string, string> arp) =>
+        PingsOk > 0 || Ports.Any(p => p.Open) || (Ports.Any(p => p.Alive) && arp.ContainsKey(Ip));
 
-    /// <summary>ICMP loss %. Null when the host is up but never answers ICMP, so the prediction
-    /// engine does not mistake "blocks ping" for "100% packet loss".</summary>
-    public double? LossPct => PingsOk == 0 && IsUp ? null : PingsSent == 0 ? null : 100.0 * (PingsSent - PingsOk) / PingsSent;
+    /// <summary>ICMP loss %. Null when no ping was answered (an up host that blocks ICMP), so the prediction
+    /// engine does not mistake "blocks ping" for "100% packet loss". Only used for hosts judged up.</summary>
+    public double? LossPct => PingsOk == 0 || PingsSent == 0 ? null : 100.0 * (PingsSent - PingsOk) / PingsSent;
 
     public bool PortOpen(int port) => Ports.Any(p => p.Port == port && p.Open);
 }
@@ -69,6 +73,9 @@ public sealed class AnalysisOptions
     public double RelativeStdFloor { get; set; } = 0.15;
     /// <summary>After an alert, the same device is not alerted again for this long.</summary>
     public int CooldownMinutes { get; set; } = 10;
+    /// <summary>Enables POST /api/devices/{id}/inject-latency, a test that writes synthetic readings into the
+    /// history. Off by default; leave it off on any network you do not control, because the API has no login.</summary>
+    public bool AllowFaultInjection { get; set; } = false;
 }
 
 public sealed record PredictionDto(

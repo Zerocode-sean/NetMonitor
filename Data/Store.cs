@@ -26,7 +26,7 @@ public sealed class Store
         using var conn = Open();
         using var tx = conn.BeginTransaction();
 
-        var up = results.Where(r => r.IsUp).ToList();
+        var up = results.Where(r => r.IsUpGiven(arp)).ToList();
         long scanId = InsertId(conn, tx,
             "INSERT INTO scans(started_at, finished_at, subnet, hosts_probed, hosts_up) VALUES($s,$f,$n,$p,$u)",
             ("$s", startedAt), ("$f", finishedAt), ("$n", subnet), ("$p", probed), ("$u", up.Count));
@@ -190,6 +190,30 @@ public sealed class Store
             deviceId is null
                 ? new (string, object?)[] { ("$l", limit) }
                 : new (string, object?)[] { ("$l", limit), ("$d", deviceId) });
+    }
+
+    /// <summary>Test helper: appends synthetic 'up' readings for a device, ending at <paramref name="lastTs"/>,
+    /// and bumps the device's last-seen so the detector treats it as seen. Returns false if the device or any scan is missing.</summary>
+    public bool InsertSyntheticReadings(long deviceId, long lastTs, IReadOnlyList<double> latencies)
+    {
+        using var conn = Open();
+        long? scanId = Query(conn, "SELECT MAX(id) FROM scans",
+            r => r.IsDBNull(0) ? (long?)null : r.GetInt64(0)).FirstOrDefault();
+        bool exists = Query(conn, "SELECT 1 FROM devices WHERE id=$d", r => r.GetInt64(0), ("$d", deviceId)).Count > 0;
+        if (scanId is null || !exists) return false;
+
+        using var tx = conn.BeginTransaction();
+        for (int i = 0; i < latencies.Count; i++)
+        {
+            long ts = lastTs - (latencies.Count - 1 - i);
+            Exec(conn, tx,
+                @"INSERT INTO readings(scan_id, device_id, ts, status, latency_ms, pings_sent, pings_ok, loss_pct)
+                  VALUES($sc,$d,$ts,'up',$lat,3,3,0)",
+                ("$sc", scanId), ("$d", deviceId), ("$ts", ts), ("$lat", latencies[i]));
+        }
+        Exec(conn, tx, "UPDATE devices SET last_seen=$ts WHERE id=$d AND last_seen < $ts", ("$ts", lastTs), ("$d", deviceId));
+        tx.Commit();
+        return true;
     }
 
     public void InsertPrediction(long? deviceId, long ts, string kind, double? score, string? level, string? detailsJson)

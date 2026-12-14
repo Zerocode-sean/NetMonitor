@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
 using Microsoft.Extensions.Options;
@@ -12,6 +13,7 @@ public sealed class ScannerWorker(
     : BackgroundService
 {
     private readonly ScannerOptions _o = options.Value;
+    private string? _lastSubnet;
 
     protected override async Task ExecuteAsync(CancellationToken stop)
     {
@@ -44,7 +46,13 @@ public sealed class ScannerWorker(
         // The machine running the scanner always answers its own pings, so it would never show
         // as offline and would hide real outages. Exclude this machine's own addresses.
         var self = LocalAddresses();
-        var ips = SubnetEnumerator.Hosts(_o.Subnet).Where(ip => !self.Contains(ip.ToString())).ToList();
+        var subnet = ResolveSubnet();
+        if (subnet != _lastSubnet)
+        {
+            log.LogInformation("Scanning {Subnet}", subnet);
+            _lastSubnet = subnet;
+        }
+        var ips = SubnetEnumerator.Hosts(subnet).Where(ip => !self.Contains(ip.ToString())).ToList();
         var results = new ConcurrentBag<HostResult>();
 
         await Parallel.ForEachAsync(
@@ -58,14 +66,46 @@ public sealed class ScannerWorker(
 
         store.SaveScan(
             started.ToUnixTimeSeconds(), finished.ToUnixTimeSeconds(),
-            _o.Subnet, ips.Count, results.ToList(), arp, _o.MissesBeforeOffline);
+            subnet, ips.Count, results.ToList(), arp, _o.MissesBeforeOffline);
 
         // Look for abnormal latency now that this scan's readings are saved.
         int alerts = analyzer.Analyze(started.ToUnixTimeSeconds());
         if (alerts > 0) log.LogWarning("{Count} latency anomaly alert(s) raised", alerts);
 
+        int upCount = results.Count(r => r.IsUpGiven(arp));
+        if (ips.Count >= 50 && upCount > ips.Count * 0.6)
+            log.LogWarning("{Up} of {Total} addresses answered, which is unusual for a small network. " +
+                           "Check that this machine is on the network being scanned (Scanner:Subnet).", upCount, ips.Count);
+
         log.LogInformation("Scan done in {Sec:F1}s: {Up}/{Total} hosts up",
-            (finished - started).TotalSeconds, results.Count(r => r.IsUp), ips.Count);
+            (finished - started).TotalSeconds, upCount, ips.Count);
+    }
+
+    /// <summary>"auto" scans the network of the active adapter that has a default gateway, re-detected every scan so
+    /// moving between networks (for example a phone hotspot that hands out a different subnet each time) just works.
+    /// Anything else is used as a CIDR block as written.</summary>
+    private string ResolveSubnet()
+    {
+        if (!string.Equals(_o.Subnet, "auto", StringComparison.OrdinalIgnoreCase)) return _o.Subnet;
+
+        foreach (var nic in NetworkInterface.GetAllNetworkInterfaces())
+        {
+            if (nic.OperationalStatus != OperationalStatus.Up) continue;
+            if (nic.NetworkInterfaceType is NetworkInterfaceType.Loopback or NetworkInterfaceType.Tunnel) continue;
+
+            var props = nic.GetIPProperties();
+            bool hasGateway = props.GatewayAddresses.Any(g =>
+                g.Address.AddressFamily == AddressFamily.InterNetwork && !g.Address.Equals(IPAddress.Any));
+            if (!hasGateway) continue;   // skips WSL, Tailscale, Docker and other virtual adapters
+
+            var addr = props.UnicastAddresses.FirstOrDefault(a => a.Address.AddressFamily == AddressFamily.InterNetwork);
+            if (addr is null || addr.PrefixLength > 30) continue;
+
+            // A very large network is narrowed to the /22 around this machine to keep a scan bounded.
+            return SubnetEnumerator.ToCidr(addr.Address, Math.Max(addr.PrefixLength, 22));
+        }
+        throw new InvalidOperationException(
+            "No active network with a default gateway was found. Connect to a network or set Scanner:Subnet.");
     }
 
     private static HashSet<string> LocalAddresses() =>

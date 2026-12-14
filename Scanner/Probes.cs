@@ -25,6 +25,13 @@ public static class SubnetEnumerator
             yield return FromUInt(a);
     }
 
+    /// <summary>Network address of <paramref name="ip"/> in CIDR form, e.g. 10.214.80.86 /24 -> 10.214.80.0/24.</summary>
+    public static string ToCidr(IPAddress ip, int prefix)
+    {
+        uint mask = prefix == 0 ? 0 : uint.MaxValue << (32 - prefix);
+        return $"{FromUInt(ToUInt(ip) & mask)}/{prefix}";
+    }
+
     private static uint ToUInt(IPAddress ip)
     {
         var b = ip.GetAddressBytes();
@@ -81,7 +88,8 @@ public static class PortProbe
         }
         catch (SocketException ex) when (ex.SocketErrorCode == SocketError.ConnectionRefused)
         {
-            // A refusal (RST) means the host is alive, just not listening on this port.
+            // A refusal (RST) means something answered. HostResult.IsUpGiven only trusts it for addresses on our own
+            // segment (present in the ARP table), because a gateway or firewall can refuse on behalf of absent hosts.
             return new PortResult(port, Open: false, Alive: true, sw.Elapsed.TotalMilliseconds);
         }
         catch (Exception) when (!ct.IsCancellationRequested)
