@@ -58,20 +58,22 @@ public static class Evaluation
         Console.WriteLine($"{Scans} scans per trace (~{Scans / ScansPerDay:F0} days at 1 scan/min); a {FaultDuration}-scan fault about every 200 scans;");
         Console.WriteLine("an isolated 10x one-scan spike between faults counts as noise. This may take a little while...\n");
 
-        // ---- Table 1: default settings against each fault type ----
-        Console.WriteLine($"TABLE 1  default settings: z >= {defaults.ZThreshold}, {defaults.ConsecutiveSamples} consecutive readings, alpha {defaults.Alpha}");
+        // ---- Table 1: default settings against each fault type, for both baseline methods ----
+        Console.WriteLine($"TABLE 1  z >= {defaults.ZThreshold}, {defaults.ConsecutiveSamples} consecutive readings; baseline method in brackets");
         PrintHeader();
+        foreach (var method in new[] { "ewma", "median" })
         foreach (var p in profiles)
         foreach (var f in faults)
         {
-            var r = Simulate(p, f, defaults);
-            PrintRow(p.Name, f.Name, r);
-            csv.AppendLine(CsvRow("defaults", p.Name, f.Name, defaults, r));
+            var o = new AnalysisOptions { Baseline = method };
+            var r = Simulate(p, f, o);
+            PrintRow(p.Name, $"{f.Name} [{method}]", r);
+            csv.AppendLine(CsvRow($"defaults-{method}", p.Name, f.Name, o, r));
         }
 
         // ---- Table 2: how the settings trade sensitivity against false alarms ----
         var step5 = faults[1];
-        Console.WriteLine($"\nTABLE 2  settings sweep on '{step5.Name}' faults (higher z or more consecutive readings = fewer false alarms, slower and less sensitive)");
+        Console.WriteLine($"\nTABLE 2  settings sweep (median baseline) on '{step5.Name}' faults (higher z or more consecutive readings = fewer false alarms, slower and less sensitive)");
         PrintHeader("z / k");
         foreach (var p in profiles)
         foreach (var z in new[] { 2.0, 3.0, 4.0 })
@@ -81,6 +83,22 @@ public static class Evaluation
             var r = Simulate(p, step5, o);
             PrintRow(p.Name, $"z={z:0.#} k={k}", r);
             csv.AppendLine(CsvRow("sweep", p.Name, step5.Name, o, r));
+        }
+
+        // ---- Table 3: does the detector stay sharp after a severe episode? ----
+        var wifi = profiles[1];
+        Console.WriteLine($"\nTABLE 3  recovery after a flood: {wifi.Name}. A flood of extreme latency, 15 quiet scans, then a 5x fault");
+        Console.WriteLine("         for 8 scans. % of trials in which that second fault is caught (200 trials each).");
+        Console.WriteLine($"{"flood length (scans)",-22} {"ewma %",8} {"median %",9}");
+        foreach (var floodLen in new[] { 0, 10, 40, 60 })
+        {
+            var (ewmaHit, trials) = CatchAfterFlood(wifi, floodLen, new AnalysisOptions { Baseline = "ewma" });
+            var (medHit, _) = CatchAfterFlood(wifi, floodLen, new AnalysisOptions { Baseline = "median" });
+            Console.WriteLine($"{floodLen,-22} {100.0 * ewmaHit / trials,8:F0} {100.0 * medHit / trials,9:F0}");
+            foreach (var (method, hit) in new[] { ("ewma", ewmaHit), ("median", medHit) })
+                csv.AppendLine(string.Join(',', "flood", $"\"{wifi.Name}\"", $"\"flood {floodLen} then 5x [{method}]\"",
+                    defaults.ZThreshold.ToString(CultureInfo.InvariantCulture), defaults.ConsecutiveSamples,
+                    trials, hit, (100.0 * hit / trials).ToString("F1", CultureInfo.InvariantCulture), "", "", "", "", "", ""));
         }
 
         File.WriteAllText("evaluation.csv", csv.ToString());
@@ -155,9 +173,31 @@ public static class Evaluation
         return new Result(windows.Count, detected, alerts.Count, falseAlarms, spikeAlerts, median);
     }
 
+    private static (int Caught, int Trials) CatchAfterFlood(Profile p, int floodLen, AnalysisOptions o, int trials = 200)
+    {
+        int caught = 0;
+        for (int t = 0; t < trials; t++)
+        {
+            var rng = new Random(Seed + t);
+            var xs = new List<double>();
+            for (int i = 0; i < 300; i++) xs.Add(p.Sample(rng));                                   // normal history
+            for (int i = 0; i < floodLen; i++) xs.Add(p.Sample(rng) * (8 + 32 * rng.NextDouble())); // severe episode
+            for (int i = 0; i < 15; i++) xs.Add(p.Sample(rng));                                    // short recovery
+
+            bool hit = false;
+            for (int i = 0; i < FaultDuration; i++)
+            {
+                xs.Add(p.Sample(rng) * 5);                                                          // a moderate fault
+                if (LatencyAnalyzer.Evaluate(xs, o) is not null) hit = true;
+            }
+            if (hit) caught++;
+        }
+        return (caught, trials);
+    }
+
     private static void PrintHeader(string label = "fault")
     {
-        Console.WriteLine($"{"profile",-34} {label,-12} {"faults",6} {"recall%",8} {"alerts",7} {"falseAl",8} {"FA/day",7} {"prec%",7} {"delay",6} {"spike",6}");
+        Console.WriteLine($"{"profile",-34} {label,-22} {"faults",6} {"recall%",8} {"alerts",7} {"falseAl",8} {"FA/day",7} {"prec%",7} {"delay",6} {"spike",6}");
     }
 
     private static void PrintRow(string profile, string label, Result r)
@@ -165,7 +205,7 @@ public static class Evaluation
         string prec = r.PrecisionPct is null ? "-" : r.PrecisionPct.Value.ToString("F0", CultureInfo.InvariantCulture);
         string delay = r.MedianDelay is null ? "-" : r.MedianDelay.Value.ToString("F0", CultureInfo.InvariantCulture);
         Console.WriteLine(
-            $"{profile,-34} {label,-12} {r.Faults,6} {r.RecallPct,8:F1} {r.Alerts,7} {r.FalseAlarms,8} " +
+            $"{profile,-34} {label,-22} {r.Faults,6} {r.RecallPct,8:F1} {r.Alerts,7} {r.FalseAlarms,8} " +
             $"{r.FalseAlarmsPerDay,7:F2} {prec,7} {delay,6} {r.SpikeAlerts,6}");
     }
 

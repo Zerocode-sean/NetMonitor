@@ -10,16 +10,18 @@ public sealed record AnomalyResult(
     double AvgZ, string Level, double Score);
 
 /// <summary>The detector's working for one device, whether or not it raised an alert.
-/// Served at /api/devices/{id}/analysis to answer "why is there no alert?".</summary>
+/// Served at /api/devices/{id}/analysis to answer "why is there no alert?".
+/// BaselineMeanMs is the baseline centre: the EWMA mean, or the median when Baseline is "median".
+/// BaselineStdMs is the matching spread (EWMA deviation, or median absolute deviation scaled to match).</summary>
 public sealed record Diagnosis(
     int Samples, int SamplesNeeded, double? BaselineMeanMs, double? BaselineStdMs,
     double[] RecentMs, double[] ZScores, double ZThreshold, bool Triggered, string Reason);
 
 /// <summary>
-/// Latency anomaly detection with an exponentially weighted moving average (EWMA) baseline.
+/// Latency anomaly detection against a baseline of the device's own recent history.
 ///
-/// For each online device: build a baseline mean and variance from its history EXCLUDING the newest few
-/// readings, then score those newest readings as z = (latency - mean) / std. An alert is raised only when
+/// For each online device: estimate a baseline centre and spread from its history EXCLUDING the newest few
+/// readings (median and MAD by default, or EWMA), then score those newest readings as z = (latency - centre) / spread. An alert is raised only when
 /// ALL of the newest readings are at least ZThreshold standard deviations above baseline, so a single
 /// spike does not trigger it.
 /// </summary>
@@ -52,6 +54,7 @@ public sealed class LatencyAnalyzer(Store store, IOptions<AnalysisOptions> optio
                 zThreshold = _o.ZThreshold,
                 consecutive = _o.ConsecutiveSamples,
                 baselineSamples = latencies.Count - _o.ConsecutiveSamples,
+                baselineMethod = _o.Baseline,
                 alpha = _o.Alpha
             });
 
@@ -83,18 +86,39 @@ public sealed class LatencyAnalyzer(Store store, IOptions<AnalysisOptions> optio
                 $"Not enough history yet: {latenciesMs.Count} of {needed} readings.");
         }
 
-        // EWMA mean and variance over everything except the newest k readings.
-        double mean = latenciesMs[0], variance = 0;
-        for (int i = 1; i < latenciesMs.Count - k; i++)
+        double mean, std;
+        if (string.Equals(o.Baseline, "ewma", StringComparison.OrdinalIgnoreCase))
         {
-            double diff = latenciesMs[i] - mean;
-            double incr = o.Alpha * diff;
-            mean += incr;
-            variance = (1 - o.Alpha) * (variance + diff * incr);
+            // EWMA mean and variance over everything except the newest k readings.
+            mean = latenciesMs[0];
+            double variance = 0;
+            for (int i = 1; i < latenciesMs.Count - k; i++)
+            {
+                double diff = latenciesMs[i] - mean;
+                double incr = o.Alpha * diff;
+                mean += incr;
+                variance = (1 - o.Alpha) * (variance + diff * incr);
+            }
+            std = Math.Sqrt(variance);
+        }
+        else
+        {
+            // Median and median absolute deviation (scaled by 1.4826 so it matches a standard deviation on
+            // normal data) over the last BaselineWindow readings before the newest k. Up to half of those
+            // readings can be extreme without moving either figure, so one bad episode does not blind the detector.
+            int end = latenciesMs.Count - k;
+            int begin = Math.Max(0, end - o.BaselineWindow);
+            var baseline = new double[end - begin];
+            for (int i = begin; i < end; i++) baseline[i - begin] = latenciesMs[i];
+
+            mean = Median(baseline);
+            var deviations = new double[baseline.Length];
+            for (int i = 0; i < baseline.Length; i++) deviations[i] = Math.Abs(baseline[i] - mean);
+            std = Median(deviations) * 1.4826;
         }
 
-        // Floors stop a very steady link (tiny variance) from alerting on trivial changes.
-        double std = Math.Max(Math.Sqrt(variance), Math.Max(o.MinStdMs, o.RelativeStdFloor * mean));
+        // Floors stop a very steady link (tiny spread) from alerting on trivial changes.
+        std = Math.Max(std, Math.Max(o.MinStdMs, o.RelativeStdFloor * mean));
 
         var recent = new double[k];
         var z = new double[k];
@@ -111,6 +135,13 @@ public sealed class LatencyAnalyzer(Store store, IOptions<AnalysisOptions> optio
             : $"Normal: {above} of {k} recent readings are above the threshold (all {k} are needed).";
 
         return new Diagnosis(latenciesMs.Count, needed, mean, std, recent, z, o.ZThreshold, triggered, reason);
+    }
+
+    private static double Median(double[] values)
+    {
+        Array.Sort(values);
+        int n = values.Length;
+        return n % 2 == 1 ? values[n / 2] : (values[n / 2 - 1] + values[n / 2]) / 2.0;
     }
 
     /// <summary>Returns a result only when the detector would raise an alert.</summary>

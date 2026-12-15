@@ -60,6 +60,12 @@ public sealed class AnalysisOptions
 {
     /// <summary>EWMA smoothing factor: higher adapts faster to new latency levels.</summary>
     public double Alpha { get; set; } = 0.1;
+    /// <summary>How the "normal" level is estimated. "median" (default) uses the median and median absolute deviation
+    /// of recent readings, so a burst of extreme values cannot blind the detector afterwards. "ewma" is the
+    /// exponentially weighted mean and variance, which adapts smoothly but is skewed by outliers.</summary>
+    public string Baseline { get; set; } = "median";
+    /// <summary>Number of readings (before the newest few) used for the median baseline.</summary>
+    public int BaselineWindow { get; set; } = 200;
     /// <summary>A reading counts as abnormal when it is at least this many standard deviations above baseline.</summary>
     public double ZThreshold { get; set; } = 3.0;
     /// <summary>How many consecutive abnormal readings are needed before alerting (filters one-off spikes).</summary>
