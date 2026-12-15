@@ -101,6 +101,8 @@ public static class Evaluation
                     trials, hit, (100.0 * hit / trials).ToString("F1", CultureInfo.InvariantCulture), "", "", "", "", "", ""));
         }
 
+        RiskEvaluation.Run(csv);
+
         File.WriteAllText("evaluation.csv", csv.ToString());
         Console.WriteLine($"\nWrote {Path.GetFullPath("evaluation.csv")}");
         Console.WriteLine("Recall = faults caught / faults injected. Precision = alerts that matched a fault / all alerts.");

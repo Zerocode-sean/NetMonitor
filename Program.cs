@@ -15,8 +15,10 @@ var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.Configure<ScannerOptions>(builder.Configuration.GetSection("Scanner"));
 builder.Services.Configure<AnalysisOptions>(builder.Configuration.GetSection("Analysis"));
+builder.Services.Configure<RiskOptions>(builder.Configuration.GetSection("Risk"));
 builder.Services.AddSingleton<Store>();
 builder.Services.AddSingleton<LatencyAnalyzer>();
+builder.Services.AddSingleton<RiskScorer>();
 builder.Services.AddHostedService<ScannerWorker>();
 
 var app = builder.Build();
@@ -63,5 +65,6 @@ app.MapPost("/api/devices/{id:long}/inject-latency",
     });
 app.MapGet("/api/predictions",
     (int? limit, long? deviceId, Store store) => store.GetPredictions(Math.Clamp(limit ?? 50, 1, 500), deviceId));
+app.MapGet("/api/risk", (RiskScorer scorer) => scorer.AssessAll());
 
 app.Run();

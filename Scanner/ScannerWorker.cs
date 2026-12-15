@@ -9,7 +9,7 @@ using NetMonitor.Data;
 namespace NetMonitor.Scanner;
 
 public sealed class ScannerWorker(
-    IOptions<ScannerOptions> options, Store store, LatencyAnalyzer analyzer, ILogger<ScannerWorker> log)
+    IOptions<ScannerOptions> options, Store store, LatencyAnalyzer analyzer, RiskScorer scorer, ILogger<ScannerWorker> log)
     : BackgroundService
 {
     private readonly ScannerOptions _o = options.Value;
@@ -71,6 +71,10 @@ public sealed class ScannerWorker(
         // Look for abnormal latency now that this scan's readings are saved.
         int alerts = analyzer.Analyze(started.ToUnixTimeSeconds());
         if (alerts > 0) log.LogWarning("{Count} latency anomaly alert(s) raised", alerts);
+
+        // Score each device's overall fault risk (loss, flapping, latency trend, downtime).
+        int riskAlerts = scorer.Run(started.ToUnixTimeSeconds());
+        if (riskAlerts > 0) log.LogWarning("{Count} fault-risk alert(s) raised", riskAlerts);
 
         int upCount = results.Count(r => r.IsUpGiven(arp));
         if (ips.Count >= 50 && upCount > ips.Count * 0.6)

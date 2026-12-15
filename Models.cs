@@ -87,3 +87,27 @@ public sealed class AnalysisOptions
 public sealed record PredictionDto(
     long Id, long? DeviceId, string? DeviceName, long Ts, string Kind,
     double? RiskScore, string? RiskLevel, string? DetailsJson, bool Acknowledged);
+
+/// <summary>Tuning for the fault-risk score. Every value has a default; the "Risk" section of appsettings.json is optional.
+/// Each warning sign is scaled to 0..1 against its "Full" level, multiplied by its weight, and the points are added
+/// and capped at 100.</summary>
+public sealed class RiskOptions
+{
+    public int RecentMinutes { get; set; } = 30;          // window for packet loss and latency trend
+    public int FlapWindowHours { get; set; } = 6;
+    public int DowntimeWindowHours { get; set; } = 24;
+    public double LossFullPct { get; set; } = 20;         // average packet loss that counts as fully serious
+    public int FlapFullCount { get; set; } = 4;           // outages in the flap window that count as fully serious
+    public double TrendFullZ { get; set; } = 4;           // latency rise, in units of normal variation, that counts as fully serious
+    public double DowntimeFullMinutes { get; set; } = 30; // minutes offline per day that count as fully serious
+    public double LossWeight { get; set; } = 50;
+    public double FlapWeight { get; set; } = 35;
+    public double TrendWeight { get; set; } = 35;
+    public double DowntimeWeight { get; set; } = 20;
+    public double MediumAt { get; set; } = 30;
+    public double HighAt { get; set; } = 60;
+    public int MinRecentReadings { get; set; } = 10;
+    public int TrendSamples { get; set; } = 40;           // most recent readings used for the trend line
+    public int TrendBaselineReadings { get; set; } = 200; // older readings used to judge what is normal
+    public int CooldownMinutes { get; set; } = 30;        // minimum time between risk alerts for one device
+}

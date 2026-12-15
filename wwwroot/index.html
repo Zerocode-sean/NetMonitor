@@ -23,7 +23,7 @@
 <div class="cards" id="cards"></div>
 <div class="wrap">
   <table>
-    <thead><tr><th>IP</th><th>MAC</th><th>Status</th><th>Since</th><th>Last seen</th></tr></thead>
+    <thead><tr><th>IP</th><th>MAC</th><th>Status</th><th>Risk</th><th>Since</th><th>Last seen</th></tr></thead>
     <tbody id="rows"></tbody>
   </table>
 </div>
@@ -40,11 +40,13 @@ const td = (text, cls) => { const e = document.createElement('td'); e.textConten
 
 async function refresh() {
   try {
-    const [sum, devs, preds] = await Promise.all([
+    const [sum, devs, preds, riskList] = await Promise.all([
       fetch('/api/summary').then(r => r.json()),
       fetch('/api/devices').then(r => r.json()),
-      fetch('/api/predictions?limit=10').then(r => r.json())
+      fetch('/api/predictions?limit=10').then(r => r.json()),
+      fetch('/api/risk').then(r => r.json())
     ]);
+    const risk = new Map(riskList.map(x => [x.deviceId, x.risk]));
     const cards = document.getElementById('cards');
     cards.replaceChildren();
     for (const [label, value] of [['Devices', sum.totalDevices], ['Online', sum.online], ['Offline', sum.offline],
@@ -58,7 +60,9 @@ async function refresh() {
     for (const d of devs) {
       const tr = document.createElement('tr');
       tr.append(td(d.label || d.ip), td(d.mac ? d.mac + (d.isRandomizedMac ? ' (random)' : '') : '-'),
-                td(d.status, d.status), td(fmt(d.statusSince)), td(fmt(d.lastSeen)));
+                td(d.status, d.status),
+                risk.has(d.id) ? td(`${Math.round(risk.get(d.id).score)} ${risk.get(d.id).level}`, risk.get(d.id).level) : td('-'),
+                td(fmt(d.statusSince)), td(fmt(d.lastSeen)));
       rows.append(tr);
     }
     const alerts = document.getElementById('alerts');
@@ -72,6 +76,8 @@ async function refresh() {
         const d = JSON.parse(p.detailsJson);
         if (p.kind === 'LATENCY_ANOMALY')
           text = `Latency ${d.recentMs.join(', ')} ms vs baseline ${d.baselineMeanMs} ms (z ${d.zScores.join(', ')})`;
+        if (p.kind === 'FAULT_RISK')
+          text = `Risk score ${p.riskScore}: ${d.summary}`;
       } catch { /* leave the kind as the text */ }
       const tr = document.createElement('tr');
       tr.append(td(fmt(p.ts)), td(p.deviceName || '-'), td(p.riskLevel || '-', p.riskLevel), td(text));
