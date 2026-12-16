@@ -11,6 +11,14 @@ if (args.Contains("--evaluate"))
     return;
 }
 
+// "dotnet run -- --check-identity" runs scripted scans against a temporary database and checks that devices are
+// recognised correctly (missing MAC, changed MAC, address reuse) without a network. Exits without starting the server.
+if (args.Contains("--check-identity"))
+{
+    IdentityCheck.Run();
+    return;
+}
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Services.Configure<ScannerOptions>(builder.Configuration.GetSection("Scanner"));
@@ -63,8 +71,10 @@ app.MapPost("/api/devices/{id:long}/inject-latency",
             diagnosis = analyzer.DiagnoseDevice(id)
         });
     });
+app.MapGet("/api/risk", (RiskScorer scorer) => scorer.AssessAll());
+app.MapGet("/api/devices/{id:long}/risk",
+    (long id, RiskScorer scorer) => scorer.Assess(id, DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
 app.MapGet("/api/predictions",
     (int? limit, long? deviceId, Store store) => store.GetPredictions(Math.Clamp(limit ?? 50, 1, 500), deviceId));
-app.MapGet("/api/risk", (RiskScorer scorer) => scorer.AssessAll());
 
 app.Run();

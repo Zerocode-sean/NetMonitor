@@ -66,7 +66,7 @@ public sealed class ScannerWorker(
 
         store.SaveScan(
             started.ToUnixTimeSeconds(), finished.ToUnixTimeSeconds(),
-            subnet, ips.Count, results.ToList(), arp, _o.MissesBeforeOffline);
+            subnet, ips.Count, results.ToList(), arp, _o.MissesBeforeOffline, _o.ReassociationMinutes);
 
         // Look for abnormal latency now that this scan's readings are saved.
         int alerts = analyzer.Analyze(started.ToUnixTimeSeconds());

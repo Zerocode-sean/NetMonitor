@@ -11,6 +11,10 @@ public sealed class ScannerOptions
     public int MaxParallelism { get; set; } = 64;
     /// <summary>Consecutive missed scans before a device is declared offline (debounce).</summary>
     public int MissesBeforeOffline { get; set; } = 2;
+    /// <summary>An address that answers again within this many minutes of a known device is treated as that same device
+    /// even if its MAC is missing or has changed (phones re-randomise their MAC). A longer gap means a different device
+    /// may have been given the address, so it is recorded separately.</summary>
+    public int ReassociationMinutes { get; set; } = 10;
     public int RawRetentionDays { get; set; } = 14;
     public string DbPath { get; set; } = "netmonitor.db";
 }
@@ -35,7 +39,7 @@ public sealed record HostResult(
     public bool PortOpen(int port) => Ports.Any(p => p.Port == port && p.Open);
 }
 
-public sealed record DeviceRow(long Id, string Key, string Status, int MissCount, long LastSeen, long StatusSince);
+public sealed record DeviceRow(long Id, string Key, string Status, int MissCount, long LastSeen, long StatusSince, string Ip);
 
 public sealed record DeviceDto(
     long Id, string? Mac, string Ip, string? Label, string Status,

@@ -21,7 +21,8 @@ public sealed class Store
     /// state transitions (new / offline / back online) and the event log.</summary>
     public void SaveScan(
         long startedAt, long finishedAt, string subnet, int probed,
-        IReadOnlyList<HostResult> results, IReadOnlyDictionary<string, string> arp, int missesBeforeOffline)
+        IReadOnlyList<HostResult> results, IReadOnlyDictionary<string, string> arp, int missesBeforeOffline,
+        int reassociationMinutes = 10)
     {
         using var conn = Open();
         using var tx = conn.BeginTransaction();
@@ -36,14 +37,41 @@ public sealed class Store
         var seen = new HashSet<long>();
 
         // 1) Hosts that answered this scan.
+        long window = reassociationMinutes * 60L;
         foreach (var r in up)
         {
             arp.TryGetValue(r.Ip, out var mac);
-            // TODO: a device first seen without a MAC and later with one becomes a second row; merge by IP.
             var key = mac ?? $"ip:{r.Ip}";
-            long id;
 
-            if (!devices.TryGetValue(key, out var d))
+            // Work out which known device this is: first by exact key (MAC, or placeholder for this address), then by
+            // address, if a known device was at this address very recently. The second step covers two cases: the OS gave
+            // no MAC this time, and the device's MAC changed (phones re-randomise it).
+            devices.TryGetValue(key, out var match);
+            if (match is null)
+            {
+                var sameIp = devices.Values
+                    .Where(x => x.Ip == r.Ip && !seen.Contains(x.Id) && ts - x.LastSeen <= window)
+                    .OrderBy(x => x.Key.StartsWith("ip:") ? 1 : 0)   // a device with a real MAC beats a no-MAC placeholder
+                    .ThenByDescending(x => x.LastSeen)
+                    .FirstOrDefault();
+                if (sameIp is not null)
+                {
+                    match = sameIp;
+                    if (mac is not null)
+                    {
+                        // New MAC for a known device: keep its history under the new MAC.
+                        Exec(conn, tx,
+                            "UPDATE devices SET device_key=$k, mac=$m, is_randomized_mac=$rnd WHERE id=$id",
+                            ("$k", mac), ("$m", mac), ("$rnd", IsRandomized(mac) ? 1 : 0), ("$id", match.Id));
+                        devices.Remove(match.Key);
+                        match = match with { Key = mac };
+                        devices[mac] = match;
+                    }
+                }
+            }
+
+            long id;
+            if (match is null)
             {
                 id = InsertId(conn, tx,
                     @"INSERT INTO devices(device_key, mac, ip, is_randomized_mac, first_seen, last_seen, current_status, status_since)
@@ -53,17 +81,28 @@ public sealed class Store
             }
             else
             {
-                id = d.Id;
-                long since = d.Status == "online" ? d.StatusSince : ts;
-                if (d.Status == "offline")
-                    LogEvent(conn, tx, id, ts, "CAME_ONLINE", ts - d.StatusSince, null);
+                id = match.Id;
+                long since = match.Status == "online" ? match.StatusSince : ts;
+                if (match.Status == "offline")
+                    LogEvent(conn, tx, id, ts, "CAME_ONLINE", ts - match.StatusSince, null);
 
                 Exec(conn, tx,
                     "UPDATE devices SET ip=$ip, last_seen=$ts, miss_count=0, current_status='online', status_since=$since WHERE id=$id",
                     ("$ip", r.Ip), ("$ts", ts), ("$since", since), ("$id", id));
             }
-
             seen.Add(id);
+
+            // Placeholder rows (key "ip:<address>") are created when a device answers without a MAC and no known device
+            // was there recently. Once the real MAC shows up at that address, fold the placeholder into the device.
+            if (mac is not null)
+            {
+                foreach (var ghost in devices.Values.Where(x => x.Key == $"ip:{r.Ip}" && x.Id != id).ToList())
+                {
+                    MergeDevice(conn, tx, id, ghost.Id);
+                    devices.Remove(ghost.Key);
+                }
+            }
+
             Exec(conn, tx,
                 @"INSERT INTO readings(scan_id, device_id, ts, status, latency_ms, pings_sent, pings_ok, loss_pct, http_open, https_open, dns_open)
                   VALUES($sc,$d,$ts,'up',$lat,$ps,$po,$loss,$h,$hs,$dns)",
@@ -265,16 +304,30 @@ public sealed class Store
             "INSERT INTO events(device_id, ts, type, duration_s, details) VALUES($d,$ts,$t,$dur,$det)",
             ("$d", deviceId), ("$ts", ts), ("$t", type), ("$dur", durationS), ("$det", details));
 
+    /// <summary>Folds a placeholder device into the real one. Readings move across (skipping any that would duplicate a
+    /// timestamp the real device already has). The placeholder's events and alerts are discarded, because outages that
+    /// were only "we lost track of this device" are not real outages.</summary>
+    private static void MergeDevice(SqliteConnection c, SqliteTransaction tx, long keepId, long dropId)
+    {
+        Exec(c, tx, "DELETE FROM readings WHERE device_id=$drop AND ts IN (SELECT ts FROM readings WHERE device_id=$keep)",
+            ("$drop", dropId), ("$keep", keepId));
+        Exec(c, tx, "UPDATE readings SET device_id=$keep WHERE device_id=$drop", ("$keep", keepId), ("$drop", dropId));
+        Exec(c, tx, "DELETE FROM events WHERE device_id=$drop", ("$drop", dropId));
+        Exec(c, tx, "DELETE FROM predictions WHERE device_id=$drop", ("$drop", dropId));
+        Exec(c, tx, "DELETE FROM readings_hourly WHERE device_id=$drop", ("$drop", dropId));
+        Exec(c, tx, "DELETE FROM devices WHERE id=$drop", ("$drop", dropId));
+    }
+
     private static Dictionary<string, DeviceRow> LoadDevices(SqliteConnection c, SqliteTransaction tx)
     {
         var map = new Dictionary<string, DeviceRow>();
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "SELECT id, device_key, current_status, miss_count, last_seen, status_since FROM devices";
+        cmd.CommandText = "SELECT id, device_key, current_status, miss_count, last_seen, status_since, ip FROM devices";
         using var r = cmd.ExecuteReader();
         while (r.Read())
             map[r.GetString(1)] = new DeviceRow(
-                r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetInt32(3), r.GetInt64(4), r.GetInt64(5));
+                r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetInt32(3), r.GetInt64(4), r.GetInt64(5), r.GetString(6));
         return map;
     }
 
