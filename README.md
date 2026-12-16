@@ -176,13 +176,5 @@ has, the baseline, the latest z-scores, and the reason it did not alert.
 - CodeQL (`codeql.yml`) scans for security issues. It is free on public repositories and needs GitHub Advanced
   Security on private ones.
 - Branch from `main`, use short-lived `feature/<name>` branches, open a pull request, and get one review before merging.
- |
-|---|---|
-| Device discovery (ICMP ping, TCP port checks, ARP MAC lookup) | Working |
-| Status tracking with offline debounce | Working |
-| History storage (SQLite) with hourly rollups | Working |
-| REST API and live status page | Working |
-| Latency anomaly detection (robust median baseline + z-score) with explainable alerts | Working |
-| Fault-risk score, presence forecast, congestion warning | Planned |
-| Full dashboard UI with charts | Planned |
+
 
