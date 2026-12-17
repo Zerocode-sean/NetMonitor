@@ -5,28 +5,100 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>NetMonitor</title>
 <style>
-  :root { color-scheme: light dark; font-family: system-ui, sans-serif; }
-  body { margin: 0; padding: 1rem; max-width: 60rem; margin-inline: auto; }
+  :root {
+    color-scheme: light dark; font-family: system-ui, sans-serif;
+    --line: #8884; --muted: #8889; --accent: #3b82f6; --good: #1a9f4b; --warn: #d80; --bad: #d33;
+  }
+  body { margin: 0; padding: 1rem; max-width: 62rem; margin-inline: auto; }
+  h1 { margin: .25rem 0 0; }
+  h2 { margin: 2rem 0 .5rem; }
+  #alerts td:nth-child(4) { min-width: 15rem; }
+  .muted { color: var(--muted); font-size: .9rem; }
   .cards { display: flex; gap: .75rem; flex-wrap: wrap; margin: 1rem 0; }
-  .card { border: 1px solid #8884; border-radius: .5rem; padding: .6rem 1rem; min-width: 7rem; }
+  .card { border: 1px solid var(--line); border-radius: .5rem; padding: .6rem 1rem; min-width: 7rem; }
   .card b { display: block; font-size: 1.5rem; }
+  .cards.small .card { padding: .4rem .8rem; min-width: 6rem; }
+  .cards.small .card b { font-size: 1.15rem; }
   table { border-collapse: collapse; width: 100%; }
   th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid #8883; }
-  .online { color: #1a9f4b; } .offline { color: #d33; }
-  .High { color: #d33; font-weight: 600; } .Medium { color: #d80; } .Low { color: #888; }
-  h2 { margin-top: 2rem; }
   .wrap { overflow-x: auto; }
+  .online, .Low.good { color: var(--good); } .offline { color: var(--bad); }
+  .High { color: var(--bad); font-weight: 600; } .Medium { color: var(--warn); } .Low { color: var(--muted); }
+  #devrows tr { cursor: pointer; }
+  #devrows tr:hover { background: #8881; }
+  #devrows tr.selected { background: #3b82f622; }
+
+  .toolbar { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; margin-bottom: .5rem; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: .4rem; overflow: hidden; }
+  .seg button { background: none; border: 0; color: inherit; padding: .3rem .8rem; cursor: pointer; font: inherit; }
+  .seg button + button { border-left: 1px solid var(--line); }
+  .seg button.active { background: var(--accent); color: #fff; }
+
+  .chart { position: relative; }
+  .chart svg { width: 100%; height: auto; display: block; touch-action: pan-y; }
+  .tip { position: absolute; pointer-events: none; padding: .35rem .55rem; border-radius: .4rem; font-size: .8rem;
+         background: Canvas; color: CanvasText; border: 1px solid var(--line); box-shadow: 0 2px 8px #0003; white-space: nowrap; z-index: 2; }
+  .grid { stroke: var(--line); stroke-width: 1; }
+  .axis { stroke: var(--muted); stroke-width: 1; }
+  .tick { font-size: 11px; fill: currentColor; opacity: .7; }
+  .area { fill: var(--accent); opacity: .2; }
+  .medline { fill: none; stroke: var(--accent); stroke-width: 1.6; stroke-linejoin: round; }
+  .meddot { fill: var(--accent); }
+  .refline { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 4 3; }
+  .band { fill: var(--bad); opacity: .14; }
+  .lossbar { fill: var(--bad); opacity: .75; }
+  .clip { fill: var(--bad); }
+  .cursor { stroke: currentColor; stroke-width: 1; opacity: .5; }
+  .al { stroke-width: 1.5; stroke-dasharray: 3 3; }
+  .al.High { stroke: var(--bad); fill: var(--bad); } .al.Medium { stroke: var(--warn); fill: var(--warn); } .al.Low { stroke: var(--muted); fill: var(--muted); }
+  .legend { font-size: .8rem; color: var(--muted); margin: .4rem 0 0; }
+
+  .riskrow { display: grid; grid-template-columns: 9rem 1fr 4.5rem; gap: .2rem .75rem; align-items: center; margin: .5rem 0 0; }
+  .riskrow .detail { grid-column: 1 / -1; font-size: .85rem; color: var(--muted); margin-top: -.15rem; }
+  .bar { height: 8px; background: #8883; border-radius: 4px; overflow: hidden; }
+  .bar i { display: block; height: 100%; border-radius: 4px; background: var(--good); }
+  .bar i.warn { background: var(--warn); } .bar i.bad { background: var(--bad); }
+  .badge { display: inline-block; padding: .1rem .55rem; border-radius: 1rem; border: 1px solid currentColor; font-weight: 600; }
 </style>
 </head>
 <body>
 <h1>NetMonitor</h1>
 <div class="cards" id="cards"></div>
+
 <div class="wrap">
   <table>
     <thead><tr><th>IP</th><th>MAC</th><th>Status</th><th>Risk</th><th>Since</th><th>Last seen</th></tr></thead>
-    <tbody id="rows"></tbody>
+    <tbody id="devrows"></tbody>
   </table>
 </div>
+<p class="muted">Click a device to see its history.</p>
+
+<section id="device" hidden>
+  <h2 id="devTitle"></h2>
+  <div class="toolbar">
+    <div class="seg" id="ranges" role="group" aria-label="Time range">
+      <button data-h="1">1 h</button><button data-h="6" class="active">6 h</button>
+      <button data-h="24">24 h</button><button data-h="72">3 days</button>
+    </div>
+    <span class="muted" id="truncNote"></span>
+  </div>
+  <div class="cards small" id="stats"></div>
+  <div class="chart" id="chart"></div>
+  <p class="legend">Line: median latency. Shaded area: fastest to slowest reading. Red bars: packet loss. Red background: device did not answer.
+    Dashed vertical lines: alerts. Dashed horizontal line: median for this period.</p>
+
+  <h2>Fault risk</h2>
+  <div id="risk"></div>
+
+  <h2>Recent events</h2>
+  <div class="wrap">
+    <table>
+      <thead><tr><th>Time</th><th>Event</th></tr></thead>
+      <tbody id="events"></tbody>
+    </table>
+  </div>
+</section>
+
 <h2>Alerts</h2>
 <div class="wrap">
   <table>
@@ -34,57 +106,318 @@
     <tbody id="alerts"></tbody>
   </table>
 </div>
-<script>
-const fmt = s => new Date(s * 1000).toLocaleString();
-const td = (text, cls) => { const e = document.createElement('td'); e.textContent = text; if (cls) e.className = cls; return e; };
 
+<script>
+const NS = 'http://www.w3.org/2000/svg';
+const $ = id => document.getElementById(id);
+const fmt = s => new Date(s * 1000).toLocaleString();
+const hm = s => new Date(s * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+const td = (text, cls) => { const e = document.createElement('td'); e.textContent = text; if (cls) e.className = cls; return e; };
+const svgEl = (tag, attrs = {}, ...kids) => {
+  const e = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  e.append(...kids);
+  return e;
+};
+const sortedNums = a => a.slice().sort((p, q) => p - q);
+const median = a => { const s = sortedNums(a), n = s.length; return n % 2 ? s[(n - 1) / 2] : (s[n / 2 - 1] + s[n / 2]) / 2; };
+const mean = a => a.reduce((p, q) => p + q, 0) / a.length;
+const quantile = (a, q) => { const s = sortedNums(a); return s[Math.min(s.length - 1, Math.floor(q * (s.length - 1)))]; };
+const num = (v, d = 1) => (+v.toFixed(d)).toString();
+const niceCeil = v => {
+  const p = Math.pow(10, Math.floor(Math.log10(v)));
+  for (const m of [1, 2, 2.5, 5, 10]) if (m * p >= v) return m * p;
+  return 10 * p;
+};
+const durText = s => s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
+const kindText = k => ({ LATENCY_ANOMALY: 'latency anomaly', FAULT_RISK: 'fault risk' }[k] || k);
+const getJson = async url => { const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.json(); };
+
+const HISTORY_CAP = 5000;       // the API returns at most this many newest readings
+let selectedId = null, rangeHours = 6, devices = [], renderSeq = 0, lastChart = null, lastWidth = 0;
+
+/* ---------- main refresh: summary cards, device table, alerts ---------- */
 async function refresh() {
   try {
     const [sum, devs, preds, riskList] = await Promise.all([
-      fetch('/api/summary').then(r => r.json()),
-      fetch('/api/devices').then(r => r.json()),
-      fetch('/api/predictions?limit=10').then(r => r.json()),
-      fetch('/api/risk').then(r => r.json())
+      getJson('/api/summary'), getJson('/api/devices'), getJson('/api/predictions?limit=10'), getJson('/api/risk')
     ]);
+    devices = devs;
     const risk = new Map(riskList.map(x => [x.deviceId, x.risk]));
-    const cards = document.getElementById('cards');
-    cards.replaceChildren();
+
+    const cards = $('cards'); cards.replaceChildren();
     for (const [label, value] of [['Devices', sum.totalDevices], ['Online', sum.online], ['Offline', sum.offline],
                                   ['Scans', sum.totalScans], ['Last scan', sum.lastScanAt ? fmt(sum.lastScanAt) : '-']]) {
       const c = document.createElement('div'); c.className = 'card';
       const b = document.createElement('b'); b.textContent = value;
       c.append(b, label); cards.append(c);
     }
-    const rows = document.getElementById('rows');
-    rows.replaceChildren();
+
+    if (!devs.some(d => d.id === selectedId)) selectedId = devs.length ? (devs.find(d => d.status === 'online') || devs[0]).id : null;
+    const rows = $('devrows'); rows.replaceChildren();
     for (const d of devs) {
       const tr = document.createElement('tr');
+      tr.tabIndex = 0;
+      if (d.id === selectedId) tr.className = 'selected';
+      const r = risk.get(d.id);
       tr.append(td(d.label || d.ip), td(d.mac ? d.mac + (d.isRandomizedMac ? ' (random)' : '') : '-'),
-                td(d.status, d.status),
-                risk.has(d.id) ? td(`${Math.round(risk.get(d.id).score)} ${risk.get(d.id).level}`, risk.get(d.id).level) : td('-'),
+                td(d.status, d.status), r ? td(`${Math.round(r.score)} ${r.level}`, r.level) : td('-'),
                 td(fmt(d.statusSince)), td(fmt(d.lastSeen)));
+      const pick = () => { selectedId = d.id; refresh(); };
+      tr.addEventListener('click', pick);
+      tr.addEventListener('keydown', e => { if (e.key === 'Enter') pick(); });
       rows.append(tr);
     }
-    const alerts = document.getElementById('alerts');
-    alerts.replaceChildren();
+
+    const alerts = $('alerts'); alerts.replaceChildren();
     if (preds.length === 0) {
       const tr = document.createElement('tr'); tr.append(td('No alerts yet')); alerts.append(tr);
     }
     for (const p of preds) {
-      let text = p.kind;
-      try {
-        const d = JSON.parse(p.detailsJson);
-        if (p.kind === 'LATENCY_ANOMALY')
-          text = `Latency ${d.recentMs.join(', ')} ms vs baseline ${d.baselineMeanMs} ms (z ${d.zScores.join(', ')})`;
-        if (p.kind === 'FAULT_RISK')
-          text = `Risk score ${p.riskScore}: ${d.summary}`;
-      } catch { /* leave the kind as the text */ }
       const tr = document.createElement('tr');
-      tr.append(td(fmt(p.ts)), td(p.deviceName || '-'), td(p.riskLevel || '-', p.riskLevel), td(text));
+      tr.append(td(fmt(p.ts)), td(p.deviceName || '-'), td(p.riskLevel || '-', p.riskLevel), td(alertText(p)));
       alerts.append(tr);
     }
   } catch (e) { console.error(e); }
+  await renderDevice();
 }
+
+function alertText(p) {
+  try {
+    const d = JSON.parse(p.detailsJson);
+    if (p.kind === 'LATENCY_ANOMALY') return `Latency ${d.recentMs.join(', ')} ms vs baseline ${d.baselineMeanMs} ms (z ${d.zScores.join(', ')})`;
+    if (p.kind === 'FAULT_RISK') return `Risk score ${p.riskScore}: ${d.summary}`;
+  } catch { /* fall through */ }
+  return p.kind;
+}
+
+/* ---------- selected device: stats, chart, risk breakdown, events ---------- */
+async function renderDevice() {
+  const sec = $('device');
+  const dev = devices.find(d => d.id === selectedId);
+  if (!dev) { sec.hidden = true; return; }
+  const seq = ++renderSeq;
+  try {
+    const [history, preds, risk, events] = await Promise.all([
+      getJson(`/api/devices/${dev.id}/history?hours=${rangeHours}`),
+      getJson(`/api/predictions?limit=100&deviceId=${dev.id}`),
+      getJson(`/api/devices/${dev.id}/risk`),
+      getJson(`/api/events?deviceId=${dev.id}&limit=200`)
+    ]);
+    if (seq !== renderSeq) return;            // a newer selection or refresh is already under way
+
+    const now = Math.floor(Date.now() / 1000);
+    const truncated = history.length >= HISTORY_CAP;
+    const from = truncated ? history[0].ts : now - rangeHours * 3600;
+    const alerts = preds.filter(p => p.ts >= from);
+
+    sec.hidden = false;
+    $('devTitle').textContent = dev.label ? `${dev.label} (${dev.ip})` : dev.ip;
+    $('truncNote').textContent = truncated ? `Showing the newest ${HISTORY_CAP.toLocaleString()} readings; the start of the range is cut off.` : '';
+    window.addEventListener('resize', () => {
+  const w = $('chart').clientWidth;
+  if (lastChart && Math.abs(w - lastWidth) > 20) { lastWidth = w; drawChart($('chart'), lastChart.history, lastChart.alerts, lastChart.from, lastChart.now); }
+});
+for (const b of $('ranges').children) b.classList.toggle('active', +b.dataset.h === rangeHours);
+
+    renderStats(history, events, alerts, from);
+    lastChart = { history, alerts, from, now };
+    drawChart($('chart'), history, alerts, from, now);
+    renderRisk(risk);
+    renderEvents(events);
+  } catch (e) { console.error(e); }
+}
+
+function renderStats(readings, events, alerts, from) {
+  const ups = readings.filter(r => r.status === 'up');
+  const lats = ups.map(r => r.latencyMs).filter(v => v != null);
+  const losses = ups.map(r => r.lossPct).filter(v => v != null);
+  const items = [
+    ['Median latency', lats.length ? `${num(median(lats))} ms` : '-'],
+    ['95th percentile', lats.length ? `${num(quantile(lats, 0.95))} ms` : '-'],
+    ['Peak', lats.length ? `${num(Math.max(...lats))} ms` : '-'],
+    ['Packet loss', losses.length ? `${num(mean(losses))} %` : '-'],
+    ['Availability', readings.length ? `${num(100 * ups.length / readings.length)} %` : '-'],
+    ['Outages', events.filter(e => e.type === 'WENT_OFFLINE' && e.ts >= from).length],
+    ['Alerts', alerts.length]
+  ];
+  const host = $('stats'); host.replaceChildren();
+  for (const [label, value] of items) {
+    const c = document.createElement('div'); c.className = 'card';
+    const b = document.createElement('b'); b.textContent = value;
+    c.append(b, label); host.append(c);
+  }
+}
+
+function drawChart(host, readings, alerts, from, to) {
+  host.replaceChildren();
+  if (readings.length === 0) {
+    const p = document.createElement('p'); p.className = 'muted'; p.textContent = 'No readings in this period.'; host.append(p);
+    return;
+  }
+
+  const W = Math.max(320, Math.min(900, Math.round(host.clientWidth || 800))), narrow = W < 520;
+  const L = narrow ? 44 : 50, R = 10, T = 10, H1 = narrow ? 150 : 170, GAP = 16, H2 = 46;
+  const plotW = W - L - R, y1Bottom = T + H1, y2Top = y1Bottom + GAP, y2Bottom = y2Top + H2, H = y2Bottom + 22;
+  const x = t => L + (t - from) / (to - from) * plotW;
+
+  // Group readings into time buckets, wide enough that each normally holds a couple of readings.
+  const gaps = []; for (let i = 1; i < readings.length; i++) gaps.push(readings[i].ts - readings[i - 1].ts);
+  const interval = gaps.length ? Math.max(1, median(gaps)) : 60;
+  const bw = Math.max((to - from) / (narrow ? 100 : 180), interval * 2);
+  const nb = Math.max(1, Math.ceil((to - from) / bw));
+  const buckets = Array.from({ length: nb }, (_, i) => ({ t0: from + i * bw, lat: [], loss: [], down: 0, n: 0, alerts: [] }));
+  for (const r of readings) {
+    const i = Math.floor((r.ts - from) / bw);
+    if (i < 0 || i >= nb) continue;
+    const b = buckets[i]; b.n++;
+    if (r.status === 'down') { b.down++; b.loss.push(100); }
+    else { if (r.latencyMs != null) b.lat.push(r.latencyMs); if (r.lossPct != null) b.loss.push(r.lossPct); }
+  }
+  for (const a of alerts) {
+    const i = Math.floor((a.ts - from) / bw);
+    if (i >= 0 && i < nb) buckets[i].alerts.push(a);
+  }
+  for (const b of buckets) {
+    b.med = b.lat.length ? median(b.lat) : null;
+    b.min = b.lat.length ? Math.min(...b.lat) : null;
+    b.max = b.lat.length ? Math.max(...b.lat) : null;
+    b.lossAvg = b.loss.length ? mean(b.loss) : null;
+  }
+
+  // Latency scale: a few extreme spikes must not flatten everything else, so the axis stops near the 98th percentile
+  // and anything above is clipped (marked with a red triangle; the tooltip shows the true value).
+  const maxes = buckets.filter(b => b.max != null).map(b => b.max);
+  const yMax = niceCeil(Math.max(2, (maxes.length ? quantile(maxes, 0.98) : 1) * 1.15));
+  const y1 = v => T + H1 * (1 - Math.min(v, yMax) / yMax);
+  const lossMax = niceCeil(Math.max(10, ...buckets.map(b => b.lossAvg || 0)));
+  const y2 = v => y2Bottom - H2 * Math.min(v, lossMax) / lossMax;
+  const allLat = readings.filter(r => r.status === 'up' && r.latencyMs != null).map(r => r.latencyMs);
+
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Latency and packet loss over time' });
+
+  // grid and y labels
+  for (let i = 0; i <= 4; i++) {
+    const v = yMax * i / 4, y = y1(v);
+    svg.append(svgEl('line', { class: 'grid', x1: L, x2: W - R, y1: y, y2: y }));
+    svg.append(svgEl('text', { class: 'tick', x: L - 6, y: y + 4, 'text-anchor': 'end' }, `${num(v)} ms`));
+  }
+  svg.append(svgEl('line', { class: 'axis', x1: L, x2: W - R, y1: y2Bottom, y2: y2Bottom }));
+  svg.append(svgEl('text', { class: 'tick', x: L - 6, y: y2Top + 10, 'text-anchor': 'end' }, `${num(lossMax, 0)} %`));
+  svg.append(svgEl('text', { class: 'tick', x: L - 6, y: y2Bottom, 'text-anchor': 'end' }, 'loss'));
+
+  // x labels
+  const multiDay = (to - from) >= 24 * 3600;
+  const xTicks = narrow ? 2 : 4;
+  for (let i = 0; i <= xTicks; i++) {
+    const t = from + (to - from) * i / xTicks;
+    const label = multiDay ? `${new Date(t * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' })} ${hm(t)}` : hm(t);
+    svg.append(svgEl('text', { class: 'tick', x: x(t), y: H - 6, 'text-anchor': i === 0 ? 'start' : i === xTicks ? 'end' : 'middle' }, label));
+  }
+
+  // periods when the device did not answer
+  for (const b of buckets) if (b.down > 0)
+    svg.append(svgEl('rect', { class: 'band', x: x(b.t0), y: T, width: Math.max(1, x(b.t0 + bw) - x(b.t0)), height: y2Bottom - T }));
+
+  // median line with a min-to-max band; a gap in the data breaks the line
+  const segs = []; let cur = [];
+  for (const b of buckets) { if (b.med != null) cur.push(b); else if (cur.length) { segs.push(cur); cur = []; } }
+  if (cur.length) segs.push(cur);
+  const cx = b => x(b.t0 + bw / 2);
+  for (const s of segs) {
+    if (s.length === 1) { svg.append(svgEl('circle', { class: 'meddot', cx: cx(s[0]), cy: y1(s[0].med), r: 2.5 })); continue; }
+    const top = s.map(b => `${cx(b).toFixed(1)},${y1(b.max).toFixed(1)}`);
+    const bottom = s.slice().reverse().map(b => `${cx(b).toFixed(1)},${y1(b.min).toFixed(1)}`);
+    svg.append(svgEl('path', { class: 'area', d: `M${top.join('L')}L${bottom.join('L')}Z` }));
+    svg.append(svgEl('path', { class: 'medline', d: `M${s.map(b => `${cx(b).toFixed(1)},${y1(b.med).toFixed(1)}`).join('L')}` }));
+  }
+  for (const b of buckets) if (b.max != null && b.max > yMax)
+    svg.append(svgEl('path', { class: 'clip', d: `M${cx(b) - 3},${T + 6}L${cx(b) + 3},${T + 6}L${cx(b)},${T}Z` }));
+  if (allLat.length) {
+    const y = y1(median(allLat));
+    svg.append(svgEl('line', { class: 'refline', x1: L, x2: W - R, y1: y, y2: y }));
+  }
+
+  // packet loss bars
+  for (const b of buckets) if (b.lossAvg != null && b.lossAvg > 0)
+    svg.append(svgEl('rect', { class: 'lossbar', x: x(b.t0) + 0.5, y: y2(b.lossAvg), width: Math.max(1, x(b.t0 + bw) - x(b.t0) - 1), height: y2Bottom - y2(b.lossAvg) }));
+
+  // alert markers
+  for (const a of alerts) {
+    const level = a.riskLevel || 'Low', ax = x(a.ts);
+    svg.append(svgEl('line', { class: `al ${level}`, x1: ax, x2: ax, y1: T, y2: y2Bottom }));
+    svg.append(svgEl('circle', { class: `al ${level}`, cx: ax, cy: T + 2, r: 3.5, 'stroke-dasharray': 'none' }));
+  }
+
+  // hover: a cursor line and a tooltip describing the bucket under the pointer
+  const cursor = svgEl('line', { class: 'cursor', y1: T, y2: y2Bottom, visibility: 'hidden' });
+  const overlay = svgEl('rect', { x: L, y: T, width: plotW, height: y2Bottom - T, fill: 'transparent' });
+  svg.append(cursor, overlay);
+  host.append(svg);
+
+  const tip = document.createElement('div'); tip.className = 'tip'; tip.hidden = true; host.append(tip);
+  const show = e => {
+    const box = svg.getBoundingClientRect();
+    const vx = (e.clientX - box.left) / box.width * W;
+    const i = Math.max(0, Math.min(nb - 1, Math.floor(((vx - L) / plotW * (to - from)) / bw)));
+    const b = buckets[i];
+    cursor.setAttribute('x1', cx(b)); cursor.setAttribute('x2', cx(b)); cursor.setAttribute('visibility', 'visible');
+    const lines = [`${hm(b.t0)} to ${hm(Math.min(to, b.t0 + bw))}`];
+    if (b.n === 0) lines.push('no readings');
+    else {
+      if (b.med != null) lines.push(`latency ${num(b.med, 2)} ms (fastest ${num(b.min, 2)}, slowest ${num(b.max, 2)})`);
+      if (b.down > 0) lines.push(`${b.down} of ${b.n} readings: no answer`);
+      if (b.lossAvg != null && b.lossAvg > 0) lines.push(`packet loss ${num(b.lossAvg)} %`);
+      lines.push(`${b.n} reading${b.n === 1 ? '' : 's'}`);
+    }
+    for (const a of b.alerts) lines.push(`alert: ${a.riskLevel} ${kindText(a.kind)}`);
+    tip.replaceChildren(...lines.map((t, k) => { const d = document.createElement('div'); d.textContent = t; if (k === 0) d.style.fontWeight = '600'; return d; }));
+    tip.hidden = false;
+    const hb = host.getBoundingClientRect();
+    let left = e.clientX - hb.left + 14;
+    if (left + tip.offsetWidth > hb.width) left = e.clientX - hb.left - tip.offsetWidth - 14;
+    tip.style.left = `${Math.max(0, left)}px`;
+    tip.style.top = `${Math.max(0, e.clientY - hb.top - tip.offsetHeight - 10)}px`;
+  };
+  const hide = () => { tip.hidden = true; cursor.setAttribute('visibility', 'hidden'); };
+  overlay.addEventListener('pointermove', show);
+  overlay.addEventListener('pointerdown', show);
+  overlay.addEventListener('pointerleave', hide);
+}
+
+function renderRisk(r) {
+  const host = $('risk'); host.replaceChildren();
+  const head = document.createElement('p');
+  const badge = document.createElement('span'); badge.className = `badge ${r.level}`; badge.textContent = `${Math.round(r.score)} ${r.level}`;
+  head.append(badge, `  ${r.summary}`);
+  host.append(head);
+  for (const c of r.components) {
+    const row = document.createElement('div'); row.className = 'riskrow';
+    const name = document.createElement('span'); name.textContent = c.name;
+    const bar = document.createElement('div'); bar.className = 'bar';
+    const fill = document.createElement('i');
+    fill.className = c.fraction >= 0.66 ? 'bad' : c.fraction >= 0.33 ? 'warn' : '';
+    fill.style.width = `${Math.round(c.fraction * 100)}%`;
+    bar.append(fill);
+    const pts = document.createElement('span'); pts.textContent = `${num(c.points, 0)} pts`; pts.style.textAlign = 'right';
+    const detail = document.createElement('span'); detail.className = 'detail'; detail.textContent = c.detail;
+    row.append(name, bar, pts, detail);
+    host.append(row);
+  }
+}
+
+function renderEvents(events) {
+  const host = $('events'); host.replaceChildren();
+  if (events.length === 0) { const tr = document.createElement('tr'); tr.append(td('No events yet')); host.append(tr); return; }
+  for (const e of events.slice(0, 8)) {
+    const text = { NEW_DEVICE: 'First seen', WENT_OFFLINE: 'Went offline', IP_CHANGED: 'Address changed' }[e.type]
+      || (e.type === 'CAME_ONLINE' ? `Back online${e.durationS != null ? ` after ${durText(e.durationS)}` : ''}` : e.type);
+    const tr = document.createElement('tr'); tr.append(td(fmt(e.ts)), td(text, e.type === 'WENT_OFFLINE' ? 'offline' : e.type === 'CAME_ONLINE' ? 'online' : ''));
+    host.append(tr);
+  }
+}
+
+for (const b of $('ranges').children) b.addEventListener('click', () => { rangeHours = +b.dataset.h; renderDevice(); });
 refresh(); setInterval(refresh, 10000);
 </script>
 </body>
