@@ -6,33 +6,99 @@
 <title>NetMonitor</title>
 <style>
   :root {
-    color-scheme: light dark; font-family: system-ui, sans-serif;
-    --line: #8884; --muted: #8889; --accent: #3b82f6; --good: #1a9f4b; --warn: #d80; --bad: #d33;
+    color-scheme: light dark; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; font-size: 15px;
+    --line: #8884; --soft: #8881; --muted: #8a8a8a; --accent: #3b82f6; --good: #1a9f4b; --warn: #d98200; --bad: #d93a3a;
   }
-  body { margin: 0; padding: 1rem; max-width: 62rem; margin-inline: auto; }
-  h1 { margin: .25rem 0 0; }
-  h2 { margin: 2rem 0 .5rem; }
-  #alerts td:nth-child(4) { min-width: 15rem; }
-  .muted { color: var(--muted); font-size: .9rem; }
-  .cards { display: flex; gap: .75rem; flex-wrap: wrap; margin: 1rem 0; }
-  .card { border: 1px solid var(--line); border-radius: .5rem; padding: .6rem 1rem; min-width: 7rem; }
-  .card b { display: block; font-size: 1.5rem; }
-  .cards.small .card { padding: .4rem .8rem; min-width: 6rem; }
-  .cards.small .card b { font-size: 1.15rem; }
-  table { border-collapse: collapse; width: 100%; }
-  th, td { text-align: left; padding: .4rem .5rem; border-bottom: 1px solid #8883; }
-  .wrap { overflow-x: auto; }
-  .online, .Low.good { color: var(--good); } .offline { color: var(--bad); }
-  .High { color: var(--bad); font-weight: 600; } .Medium { color: var(--warn); } .Low { color: var(--muted); }
-  #devrows tr { cursor: pointer; }
-  #devrows tr:hover { background: #8881; }
-  #devrows tr.selected { background: #3b82f622; }
+  * { box-sizing: border-box; }
+  body { margin: 0; }
+  .mono { font-family: ui-monospace, "SF Mono", Consolas, monospace; font-size: .92em; }
+  .muted { color: var(--muted); }
+  button { font: inherit; color: inherit; }
 
-  .toolbar { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; margin-bottom: .5rem; }
-  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: .4rem; overflow: hidden; }
-  .seg button { background: none; border: 0; color: inherit; padding: .3rem .8rem; cursor: pointer; font: inherit; }
-  .seg button + button { border-left: 1px solid var(--line); }
-  .seg button.active { background: var(--accent); color: #fff; }
+  /* ---- top bar ---- */
+  .top { position: sticky; top: 0; z-index: 5; background: Canvas; border-bottom: 1px solid var(--line); }
+  .top-in { max-width: 74rem; margin: 0 auto; padding: .7rem 1rem; display: flex; align-items: center; gap: 1rem; }
+  .brand { font-weight: 700; font-size: 1.15rem; letter-spacing: .01em; }
+  .live { margin-left: auto; font-size: .85rem; color: var(--muted); white-space: nowrap; }
+  .live::before { content: ""; display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; background: var(--good); margin-right: .4rem; }
+  .live.stale::before, .live.down::before { background: var(--bad); }
+
+  main { max-width: 74rem; margin: 0 auto; padding: 1rem; }
+
+  /* ---- summary cards (also act as filters) ---- */
+  .kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(8.5rem, 1fr)); gap: .75rem; margin-bottom: 1rem; }
+  .kpi { text-align: left; border: 1px solid var(--line); border-radius: .75rem; background: var(--soft); padding: .65rem .9rem; cursor: default; }
+  button.kpi { cursor: pointer; }
+  button.kpi:hover { border-color: var(--accent); }
+  .kpi.active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+  .kpi b { display: block; font-size: 1.6rem; line-height: 1.2; }
+  .kpi span { font-size: .85rem; color: var(--muted); }
+  .kpi.bad b { color: var(--bad); } .kpi.warn b { color: var(--warn); }
+
+  .layout { display: grid; grid-template-columns: minmax(0, 1fr) 20rem; gap: 1rem; align-items: start; }
+  @media (max-width: 62rem) { .layout { grid-template-columns: minmax(0, 1fr); } }
+  .panel { border: 1px solid var(--line); border-radius: .75rem; background: var(--soft); overflow: hidden; }
+  .panel > h2 { margin: 0; padding: .75rem 1rem; font-size: .95rem; border-bottom: 1px solid var(--line); }
+
+  /* ---- device list ---- */
+  .tools { display: flex; gap: .6rem; flex-wrap: wrap; align-items: center; padding: .7rem 1rem; border-bottom: 1px solid var(--line); }
+  .tools input[type=search] { flex: 1 1 12rem; min-width: 0; padding: .45rem .7rem; border-radius: .5rem; border: 1px solid var(--line); background: Canvas; color: CanvasText; font: inherit; }
+  .chips { display: inline-flex; border: 1px solid var(--line); border-radius: .5rem; overflow: hidden; }
+  .chips button, .seg button { background: none; border: 0; padding: .4rem .75rem; cursor: pointer; }
+  .chips button + button, .seg button + button { border-left: 1px solid var(--line); }
+  .chips button.active, .seg button.active { background: var(--accent); color: #fff; }
+  .wrap { overflow-x: auto; }
+  table { border-collapse: collapse; width: 100%; }
+  td.muted { white-space: nowrap; }
+  th, td { text-align: left; padding: .55rem 1rem; border-bottom: 1px solid #8882; vertical-align: middle; }
+  th { font-size: .75rem; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; white-space: nowrap; }
+  th[data-sort] { cursor: pointer; user-select: none; }
+  th.asc::after { content: " \25B2"; font-size: .7em; } th.desc::after { content: " \25BC"; font-size: .7em; }
+  #devrows tr { cursor: pointer; }
+  #devrows tr:hover, #devrows tr:focus { background: #8882; outline: none; }
+  #devrows tr.selected { background: #3b82f622; }
+  .devcell b { font-weight: 600; } .devcell div.sub { font-size: .8rem; color: var(--muted); }
+  .st { white-space: nowrap; }
+  .st::before { content: ""; display: inline-block; width: .5rem; height: .5rem; border-radius: 50%; margin-right: .45rem; background: var(--muted); }
+  .st.online::before { background: var(--good); } .st.offline::before { background: var(--bad); }
+  .pill { display: inline-block; min-width: 3.6rem; text-align: center; padding: .1rem .55rem; border-radius: 1rem; font-size: .8rem; font-weight: 600; border: 1px solid transparent; }
+  .pill.Low { color: var(--muted); border-color: var(--line); }
+  .pill.Medium { color: var(--warn); border-color: var(--warn); background: #d9820015; }
+  .pill.High { color: var(--bad); border-color: var(--bad); background: #d93a3a18; }
+  .more { padding: .7rem 1rem; display: flex; align-items: center; gap: 1rem; font-size: .85rem; color: var(--muted); }
+  .more button { border: 1px solid var(--line); background: Canvas; border-radius: .5rem; padding: .35rem .8rem; cursor: pointer; }
+  .empty { padding: 1.5rem 1rem; color: var(--muted); text-align: center; }
+
+  /* ---- alerts feed ---- */
+  .feed { list-style: none; margin: 0; padding: 0; }
+  .feed button { display: block; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid #8882; padding: .65rem 1rem; cursor: pointer; }
+  .feed button:hover { background: #8882; }
+  .feed .row1 { display: flex; gap: .5rem; align-items: baseline; }
+  .feed .lv { width: .6rem; height: .6rem; border-radius: 50%; flex: none; background: var(--muted); }
+  .feed .lv.High { background: var(--bad); } .feed .lv.Medium { background: var(--warn); }
+  .feed .when { margin-left: auto; font-size: .78rem; color: var(--muted); white-space: nowrap; }
+  .feed .what { font-size: .82rem; color: var(--muted); margin-top: .15rem; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+
+  /* ---- slide-out detail panel ---- */
+  #backdrop { position: fixed; inset: 0; background: #0007; opacity: 0; pointer-events: none; transition: opacity .2s; z-index: 10; }
+  #drawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(46rem, 100%); background: Canvas; color: CanvasText; border-left: 1px solid var(--line);
+            box-shadow: -10px 0 30px #0005; transform: translateX(100%); visibility: hidden; transition: transform .22s ease, visibility 0s linear .22s;
+            z-index: 11; overflow-y: auto; }
+  body.open { overflow: hidden; }
+  body.open #backdrop { opacity: 1; pointer-events: auto; }
+  body.open #drawer { transform: none; visibility: visible; transition: transform .22s ease; }
+  .dhead { position: sticky; top: 0; background: Canvas; z-index: 3; display: flex; gap: 1rem; align-items: flex-start; padding: .9rem 1.25rem; border-bottom: 1px solid var(--line); }
+  .dhead h2 { margin: 0; font-size: 1.15rem; }
+  .dhead .sub { font-size: .85rem; color: var(--muted); margin-top: .15rem; }
+  #closeBtn { margin-left: auto; border: 1px solid var(--line); background: none; border-radius: .5rem; width: 2.2rem; height: 2.2rem; cursor: pointer; font-size: 1rem; }
+  #closeBtn:hover { border-color: var(--accent); }
+  .dbody { padding: 1rem 1.25rem 2rem; }
+  .dbody h3 { margin: 1.6rem 0 .5rem; font-size: .95rem; }
+  .toolbar { display: flex; gap: .75rem; align-items: center; flex-wrap: wrap; margin-bottom: .75rem; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: .5rem; overflow: hidden; }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(6.5rem, 1fr)); gap: .5rem; margin-bottom: .75rem; }
+  .stat { border: 1px solid var(--line); border-radius: .6rem; padding: .4rem .7rem; background: var(--soft); }
+  .stat b { display: block; font-size: 1.1rem; } .stat span { font-size: .78rem; color: var(--muted); }
 
   .chart { position: relative; }
   .chart svg { width: 100%; height: auto; display: block; touch-action: pan-y; }
@@ -51,68 +117,87 @@
   .cursor { stroke: currentColor; stroke-width: 1; opacity: .5; }
   .al { stroke-width: 1.5; stroke-dasharray: 3 3; }
   .al.High { stroke: var(--bad); fill: var(--bad); } .al.Medium { stroke: var(--warn); fill: var(--warn); } .al.Low { stroke: var(--muted); fill: var(--muted); }
-  .legend { font-size: .8rem; color: var(--muted); margin: .4rem 0 0; }
+  .legend { font-size: .78rem; color: var(--muted); margin: .4rem 0 0; }
 
-  .riskrow { display: grid; grid-template-columns: 9rem 1fr 4.5rem; gap: .2rem .75rem; align-items: center; margin: .5rem 0 0; }
-  .riskrow .detail { grid-column: 1 / -1; font-size: .85rem; color: var(--muted); margin-top: -.15rem; }
+  .riskrow { display: grid; grid-template-columns: 8.5rem 1fr 4rem; gap: .15rem .75rem; align-items: center; margin: .55rem 0 0; }
+  .riskrow .detail { grid-column: 1 / -1; font-size: .82rem; color: var(--muted); }
   .bar { height: 8px; background: #8883; border-radius: 4px; overflow: hidden; }
   .bar i { display: block; height: 100%; border-radius: 4px; background: var(--good); }
   .bar i.warn { background: var(--warn); } .bar i.bad { background: var(--bad); }
-  .badge { display: inline-block; padding: .1rem .55rem; border-radius: 1rem; border: 1px solid currentColor; font-weight: 600; }
+  .evrows td { padding: .45rem .25rem; }
+  @media (max-width: 40rem) { th, td { padding: .5rem .6rem; } .dbody, .dhead { padding-left: .9rem; padding-right: .9rem; } }
 </style>
 </head>
 <body>
-<h1>NetMonitor</h1>
-<div class="cards" id="cards"></div>
+<header class="top"><div class="top-in">
+  <span class="brand">NetMonitor</span>
+  <span class="live" id="live">Connecting...</span>
+</div></header>
 
-<div class="wrap">
-  <table>
-    <thead><tr><th>IP</th><th>MAC</th><th>Status</th><th>Risk</th><th>Since</th><th>Last seen</th></tr></thead>
-    <tbody id="devrows"></tbody>
-  </table>
-</div>
-<p class="muted">Click a device to see its history.</p>
+<main>
+  <div class="kpis" id="kpis"></div>
 
-<section id="device" hidden>
-  <h2 id="devTitle"></h2>
-  <div class="toolbar">
-    <div class="seg" id="ranges" role="group" aria-label="Time range">
-      <button data-h="1">1 h</button><button data-h="6" class="active">6 h</button>
-      <button data-h="24">24 h</button><button data-h="72">3 days</button>
+  <div class="layout">
+    <section class="panel">
+      <h2>Devices</h2>
+      <div class="tools">
+        <input type="search" id="search" placeholder="Search by address, MAC or name" aria-label="Search devices">
+        <div class="chips" id="chips" role="group" aria-label="Filter devices">
+          <button data-f="all" class="active">All</button><button data-f="online">Online</button>
+          <button data-f="offline">Offline</button><button data-f="risk">At risk</button>
+        </div>
+      </div>
+      <div class="wrap">
+        <table>
+          <thead><tr>
+            <th data-sort="device">Device</th><th data-sort="status">Status</th><th data-sort="risk">Risk</th><th data-sort="seen">Last seen</th>
+          </tr></thead>
+          <tbody id="devrows"></tbody>
+        </table>
+      </div>
+      <div class="more" id="more"></div>
+    </section>
+
+    <section class="panel">
+      <h2>Recent alerts</h2>
+      <ul class="feed" id="feed"></ul>
+    </section>
+  </div>
+</main>
+
+<div id="backdrop"></div>
+<aside id="drawer" role="dialog" aria-modal="true" aria-labelledby="devTitle" aria-hidden="true">
+  <div class="dhead">
+    <div><h2 id="devTitle"></h2><div class="sub" id="devSub"></div></div>
+    <button id="closeBtn" aria-label="Close details">&#10005;</button>
+  </div>
+  <div class="dbody">
+    <div class="toolbar">
+      <div class="seg" id="ranges" role="group" aria-label="Time range">
+        <button data-h="1">1 h</button><button data-h="6" class="active">6 h</button>
+        <button data-h="24">24 h</button><button data-h="72">3 days</button>
+      </div>
+      <span class="muted" id="truncNote"></span>
     </div>
-    <span class="muted" id="truncNote"></span>
+    <div class="stats" id="stats"></div>
+    <div class="chart" id="chart"></div>
+    <p class="legend">Line: median latency. Shaded area: fastest to slowest reading. Red bars: packet loss. Red background: device did not answer.
+      Dashed vertical lines: alerts. Dashed horizontal line: median for this period.</p>
+
+    <h3>Fault risk</h3>
+    <div id="risk"></div>
+
+    <h3>Recent events</h3>
+    <table><tbody class="evrows" id="events"></tbody></table>
   </div>
-  <div class="cards small" id="stats"></div>
-  <div class="chart" id="chart"></div>
-  <p class="legend">Line: median latency. Shaded area: fastest to slowest reading. Red bars: packet loss. Red background: device did not answer.
-    Dashed vertical lines: alerts. Dashed horizontal line: median for this period.</p>
-
-  <h2>Fault risk</h2>
-  <div id="risk"></div>
-
-  <h2>Recent events</h2>
-  <div class="wrap">
-    <table>
-      <thead><tr><th>Time</th><th>Event</th></tr></thead>
-      <tbody id="events"></tbody>
-    </table>
-  </div>
-</section>
-
-<h2>Alerts</h2>
-<div class="wrap">
-  <table>
-    <thead><tr><th>Time</th><th>Device</th><th>Level</th><th>What happened</th></tr></thead>
-    <tbody id="alerts"></tbody>
-  </table>
-</div>
+</aside>
 
 <script>
 const NS = 'http://www.w3.org/2000/svg';
 const $ = id => document.getElementById(id);
 const fmt = s => new Date(s * 1000).toLocaleString();
 const hm = s => new Date(s * 1000).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-const td = (text, cls) => { const e = document.createElement('td'); e.textContent = text; if (cls) e.className = cls; return e; };
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const svgEl = (tag, attrs = {}, ...kids) => {
   const e = document.createElementNS(NS, tag);
   for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
@@ -130,100 +215,191 @@ const niceCeil = v => {
   return 10 * p;
 };
 const durText = s => s < 60 ? `${s}s` : s < 3600 ? `${Math.round(s / 60)} min` : `${Math.floor(s / 3600)} h ${Math.round((s % 3600) / 60)} min`;
-const kindText = k => ({ LATENCY_ANOMALY: 'latency anomaly', FAULT_RISK: 'fault risk' }[k] || k);
+const ago = ts => {
+  const s = Math.max(0, Math.floor(Date.now() / 1000) - ts);
+  return s < 60 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : `${Math.floor(s / 86400)} d ago`;
+};
+const ipKey = ip => ip.split('.').reduce((a, o) => a * 256 + (+o || 0), 0);
+const kindText = k => ({ LATENCY_ANOMALY: 'Latency anomaly', FAULT_RISK: 'Fault risk' }[k] || k);
 const getJson = async url => { const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.json(); };
 
 const HISTORY_CAP = 5000;       // the API returns at most this many newest readings
-let selectedId = null, rangeHours = 6, devices = [], renderSeq = 0, lastChart = null, lastWidth = 0;
+const PAGE = 20;                // devices shown before "Show more"
+let devices = [], risk = new Map(), summary = null;
+let filter = 'all', query = '', sortKey = 'attention', sortDir = 1, shown = PAGE;
+let selectedId = null, rangeHours = 6, renderSeq = 0, lastChart = null, lastWidth = 0;
 
-/* ---------- main refresh: summary cards, device table, alerts ---------- */
+/* ---------- polling: summary, device list, alerts ---------- */
 async function refresh() {
   try {
     const [sum, devs, preds, riskList] = await Promise.all([
-      getJson('/api/summary'), getJson('/api/devices'), getJson('/api/predictions?limit=10'), getJson('/api/risk')
+      getJson('/api/summary'), getJson('/api/devices'), getJson('/api/predictions?limit=8'), getJson('/api/risk')
     ]);
-    devices = devs;
-    const risk = new Map(riskList.map(x => [x.deviceId, x.risk]));
+    summary = sum; devices = devs;
+    risk = new Map(riskList.map(x => [x.deviceId, x.risk]));
+    renderKpis(); renderTable(); renderFeed(preds);
+    const live = $('live');
+    const stale = sum.lastScanAt && Date.now() / 1000 - sum.lastScanAt > 300;
+    live.className = `live${stale ? ' stale' : ''}`;
+    live.textContent = sum.lastScanAt ? `${stale ? 'No scan since' : 'Updated'} ${hm(sum.lastScanAt)}` : 'Waiting for the first scan';
+  } catch (e) {
+    console.error(e);
+    $('live').className = 'live down'; $('live').textContent = 'Connection lost';
+  }
+  if (selectedId != null) await renderDevice();
+}
 
-    const cards = $('cards'); cards.replaceChildren();
-    for (const [label, value] of [['Devices', sum.totalDevices], ['Online', sum.online], ['Offline', sum.offline],
-                                  ['Scans', sum.totalScans], ['Last scan', sum.lastScanAt ? fmt(sum.lastScanAt) : '-']]) {
-      const c = document.createElement('div'); c.className = 'card';
-      const b = document.createElement('b'); b.textContent = value;
-      c.append(b, label); cards.append(c);
-    }
+const atRisk = d => { const r = risk.get(d.id); return r && r.level !== 'Low'; };
 
-    if (!devs.some(d => d.id === selectedId)) selectedId = devs.length ? (devs.find(d => d.status === 'online') || devs[0]).id : null;
-    const rows = $('devrows'); rows.replaceChildren();
-    for (const d of devs) {
-      const tr = document.createElement('tr');
-      tr.tabIndex = 0;
-      if (d.id === selectedId) tr.className = 'selected';
-      const r = risk.get(d.id);
-      tr.append(td(d.label || d.ip), td(d.mac ? d.mac + (d.isRandomizedMac ? ' (random)' : '') : '-'),
-                td(d.status, d.status), r ? td(`${Math.round(r.score)} ${r.level}`, r.level) : td('-'),
-                td(fmt(d.statusSince)), td(fmt(d.lastSeen)));
-      const pick = () => { selectedId = d.id; refresh(); };
-      tr.addEventListener('click', pick);
-      tr.addEventListener('keydown', e => { if (e.key === 'Enter') pick(); });
-      rows.append(tr);
-    }
+function renderKpis() {
+  const host = $('kpis'); host.replaceChildren();
+  const items = [
+    ['Devices', devices.length, 'all', ''], ['Online', devices.filter(d => d.status === 'online').length, 'online', ''],
+    ['Offline', devices.filter(d => d.status === 'offline').length, 'offline', devices.some(d => d.status === 'offline') ? 'bad' : ''],
+    ['At risk', devices.filter(atRisk).length, 'risk', devices.some(atRisk) ? 'warn' : '']
+  ];
+  for (const [label, value, f, tone] of items) {
+    const b = el('button', `kpi ${tone}${filter === f ? ' active' : ''}`);
+    b.append(el('b', '', value), el('span', '', label));
+    b.addEventListener('click', () => setFilter(filter === f ? 'all' : f));
+    host.append(b);
+  }
+  const scan = el('div', 'kpi');
+  scan.append(el('b', '', summary && summary.lastScanAt ? hm(summary.lastScanAt) : '-'),
+              el('span', '', summary ? `Last scan, ${(summary.totalScans || 0).toLocaleString()} total` : 'Last scan'));
+  host.append(scan);
+}
 
-    const alerts = $('alerts'); alerts.replaceChildren();
-    if (preds.length === 0) {
-      const tr = document.createElement('tr'); tr.append(td('No alerts yet')); alerts.append(tr);
-    }
-    for (const p of preds) {
-      const tr = document.createElement('tr');
-      tr.append(td(fmt(p.ts)), td(p.deviceName || '-'), td(p.riskLevel || '-', p.riskLevel), td(alertText(p)));
-      alerts.append(tr);
-    }
-  } catch (e) { console.error(e); }
-  await renderDevice();
+function setFilter(f) {
+  filter = f; shown = PAGE;
+  for (const b of $('chips').children) b.classList.toggle('active', b.dataset.f === f);
+  renderKpis(); renderTable();
+}
+
+/* ---------- device list: search, filter, sort, paging ---------- */
+function visibleDevices() {
+  const q = query.trim().toLowerCase();
+  const list = devices.filter(d => {
+    if (filter === 'online' && d.status !== 'online') return false;
+    if (filter === 'offline' && d.status !== 'offline') return false;
+    if (filter === 'risk' && !atRisk(d)) return false;
+    return !q || `${d.label || ''} ${d.ip} ${d.mac || ''}`.toLowerCase().includes(q);
+  });
+  const score = d => (risk.get(d.id) || { score: -1 }).score;
+  // default order puts what needs attention first: offline devices, then the riskiest online ones
+  const attention = d => d.status === 'offline' ? 1000 + d.lastSeen / 1e10 : score(d);
+  const keyFns = {
+    attention: d => -attention(d), device: d => ipKey(d.ip), status: d => d.status === 'online' ? 0 : 1,
+    risk: d => -score(d), seen: d => -d.lastSeen
+  };
+  const f = keyFns[sortKey];
+  return list.sort((a, b) => (f(a) - f(b)) * sortDir || ipKey(a.ip) - ipKey(b.ip));
+}
+
+function renderTable() {
+  for (const th of document.querySelectorAll('th[data-sort]'))
+    th.className = th.dataset.sort === sortKey ? (sortDir === 1 ? 'asc' : 'desc') : '';
+  const list = visibleDevices(), rows = $('devrows'); rows.replaceChildren();
+  for (const d of list.slice(0, shown)) {
+    const tr = el('tr', d.id === selectedId ? 'selected' : '');
+    tr.tabIndex = 0; tr.dataset.id = d.id;
+    const name = el('td', 'devcell');
+    name.append(el('b', 'mono', d.label || d.ip),
+                el('div', 'sub', [d.label ? d.ip : null, d.mac ? d.mac + (d.isRandomizedMac ? ' (random)' : '') : null].filter(Boolean).join('  \u00b7  ')));
+    const status = el('td', `st ${d.status}`, d.status);
+    const r = risk.get(d.id), riskCell = el('td');
+    if (r) { const p = el('span', `pill ${r.level}`, `${Math.round(r.score)} ${r.level}`); riskCell.append(p); } else riskCell.textContent = '-';
+    const seen = el('td', 'muted', ago(d.lastSeen)); seen.title = fmt(d.lastSeen);
+    tr.append(name, status, riskCell, seen);
+    tr.addEventListener('click', () => openDevice(d.id));
+    tr.addEventListener('keydown', e => { if (e.key === 'Enter') openDevice(d.id); });
+    rows.append(tr);
+  }
+  if (list.length === 0) {
+    const tr = el('tr'), c = el('td', 'empty', devices.length ? 'No devices match.' : 'No devices found yet.'); c.colSpan = 4; tr.append(c); rows.append(tr);
+  }
+  const more = $('more'); more.replaceChildren();
+  more.append(el('span', '', `Showing ${Math.min(shown, list.length)} of ${list.length}`));
+  if (list.length > shown) {
+    const b = el('button', '', 'Show more'); b.addEventListener('click', () => { shown += PAGE; renderTable(); }); more.append(b);
+  }
 }
 
 function alertText(p) {
   try {
     const d = JSON.parse(p.detailsJson);
-    if (p.kind === 'LATENCY_ANOMALY') return `Latency ${d.recentMs.join(', ')} ms vs baseline ${d.baselineMeanMs} ms (z ${d.zScores.join(', ')})`;
+    if (p.kind === 'LATENCY_ANOMALY') return `Latency ${d.recentMs.join(', ')} ms vs baseline ${d.baselineMeanMs} ms`;
     if (p.kind === 'FAULT_RISK') return `Risk score ${p.riskScore}: ${d.summary}`;
   } catch { /* fall through */ }
   return p.kind;
 }
 
-/* ---------- selected device: stats, chart, risk breakdown, events ---------- */
+function renderFeed(preds) {
+  const feed = $('feed'); feed.replaceChildren();
+  if (preds.length === 0) { feed.append(el('li', 'empty', 'No alerts yet')); return; }
+  for (const p of preds) {
+    const li = el('li'), b = el('button');
+    const r1 = el('div', 'row1');
+    r1.append(el('span', `lv ${p.riskLevel || ''}`), el('b', 'mono', p.deviceName || '-'), el('span', 'when', ago(p.ts)));
+    b.append(r1, el('div', 'what', `${kindText(p.kind)}: ${alertText(p)}`));
+    b.title = fmt(p.ts);
+    if (p.deviceId != null) b.addEventListener('click', () => openDevice(p.deviceId));
+    li.append(b); feed.append(li);
+  }
+}
+
+/* ---------- detail panel ---------- */
+function syncHash() {
+  history.replaceState(null, '', selectedId == null ? location.pathname + location.search : `#device=${selectedId}&h=${rangeHours}`);
+}
+
+function openDevice(id) {
+  selectedId = id;
+  document.body.classList.add('open');
+  $('drawer').setAttribute('aria-hidden', 'false');
+  syncHash(); renderTable();
+  $('closeBtn').focus({ preventScroll: true });
+  renderDevice();
+}
+
+function closeDevice() {
+  const id = selectedId;
+  selectedId = null; renderSeq++;
+  document.body.classList.remove('open');
+  $('drawer').setAttribute('aria-hidden', 'true');
+  syncHash(); renderTable();
+  const row = document.querySelector(`#devrows tr[data-id="${id}"]`);   // put keyboard focus back where it was
+  if (row) row.focus({ preventScroll: true });
+}
+
 async function renderDevice() {
-  const sec = $('device');
   const dev = devices.find(d => d.id === selectedId);
-  if (!dev) { sec.hidden = true; return; }
+  if (!dev) { if (selectedId != null && devices.length) closeDevice(); return; }
   const seq = ++renderSeq;
+  $('devTitle').textContent = dev.label ? `${dev.label} (${dev.ip})` : dev.ip;
+  const sub = $('devSub'); sub.replaceChildren();
+  sub.append(el('span', `st ${dev.status}`, dev.status), `  since ${fmt(dev.statusSince)}` + (dev.mac ? `  \u00b7  ${dev.mac}${dev.isRandomizedMac ? ' (random)' : ''}` : ''));
   try {
-    const [history, preds, risk, events] = await Promise.all([
+    const [history, preds, riskNow, events] = await Promise.all([
       getJson(`/api/devices/${dev.id}/history?hours=${rangeHours}`),
       getJson(`/api/predictions?limit=100&deviceId=${dev.id}`),
       getJson(`/api/devices/${dev.id}/risk`),
       getJson(`/api/events?deviceId=${dev.id}&limit=200`)
     ]);
-    if (seq !== renderSeq) return;            // a newer selection or refresh is already under way
+    if (seq !== renderSeq) return;            // a newer selection, range change or close is already under way
 
     const now = Math.floor(Date.now() / 1000);
     const truncated = history.length >= HISTORY_CAP;
     const from = truncated ? history[0].ts : now - rangeHours * 3600;
     const alerts = preds.filter(p => p.ts >= from);
 
-    sec.hidden = false;
-    $('devTitle').textContent = dev.label ? `${dev.label} (${dev.ip})` : dev.ip;
     $('truncNote').textContent = truncated ? `Showing the newest ${HISTORY_CAP.toLocaleString()} readings; the start of the range is cut off.` : '';
-    window.addEventListener('resize', () => {
-  const w = $('chart').clientWidth;
-  if (lastChart && Math.abs(w - lastWidth) > 20) { lastWidth = w; drawChart($('chart'), lastChart.history, lastChart.alerts, lastChart.from, lastChart.now); }
-});
-for (const b of $('ranges').children) b.classList.toggle('active', +b.dataset.h === rangeHours);
+    for (const b of $('ranges').children) b.classList.toggle('active', +b.dataset.h === rangeHours);
 
     renderStats(history, events, alerts, from);
     lastChart = { history, alerts, from, now };
     drawChart($('chart'), history, alerts, from, now);
-    renderRisk(risk);
+    renderRisk(riskNow);
     renderEvents(events);
   } catch (e) { console.error(e); }
 }
@@ -242,19 +418,12 @@ function renderStats(readings, events, alerts, from) {
     ['Alerts', alerts.length]
   ];
   const host = $('stats'); host.replaceChildren();
-  for (const [label, value] of items) {
-    const c = document.createElement('div'); c.className = 'card';
-    const b = document.createElement('b'); b.textContent = value;
-    c.append(b, label); host.append(c);
-  }
+  for (const [label, value] of items) { const c = el('div', 'stat'); c.append(el('b', '', value), el('span', '', label)); host.append(c); }
 }
 
 function drawChart(host, readings, alerts, from, to) {
   host.replaceChildren();
-  if (readings.length === 0) {
-    const p = document.createElement('p'); p.className = 'muted'; p.textContent = 'No readings in this period.'; host.append(p);
-    return;
-  }
+  if (readings.length === 0) { host.append(el('p', 'muted', 'No readings in this period.')); return; }
 
   const W = Math.max(320, Math.min(900, Math.round(host.clientWidth || 800))), narrow = W < 520;
   const L = narrow ? 44 : 50, R = 10, T = 10, H1 = narrow ? 150 : 170, GAP = 16, H2 = 46;
@@ -296,7 +465,6 @@ function drawChart(host, readings, alerts, from, to) {
 
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Latency and packet loss over time' });
 
-  // grid and y labels
   for (let i = 0; i <= 4; i++) {
     const v = yMax * i / 4, y = y1(v);
     svg.append(svgEl('line', { class: 'grid', x1: L, x2: W - R, y1: y, y2: y }));
@@ -306,20 +474,16 @@ function drawChart(host, readings, alerts, from, to) {
   svg.append(svgEl('text', { class: 'tick', x: L - 6, y: y2Top + 10, 'text-anchor': 'end' }, `${num(lossMax, 0)} %`));
   svg.append(svgEl('text', { class: 'tick', x: L - 6, y: y2Bottom, 'text-anchor': 'end' }, 'loss'));
 
-  // x labels
-  const multiDay = (to - from) >= 24 * 3600;
-  const xTicks = narrow ? 2 : 4;
+  const multiDay = (to - from) >= 24 * 3600, xTicks = narrow ? 2 : 4;
   for (let i = 0; i <= xTicks; i++) {
     const t = from + (to - from) * i / xTicks;
     const label = multiDay ? `${new Date(t * 1000).toLocaleDateString([], { month: 'short', day: 'numeric' })} ${hm(t)}` : hm(t);
     svg.append(svgEl('text', { class: 'tick', x: x(t), y: H - 6, 'text-anchor': i === 0 ? 'start' : i === xTicks ? 'end' : 'middle' }, label));
   }
 
-  // periods when the device did not answer
   for (const b of buckets) if (b.down > 0)
     svg.append(svgEl('rect', { class: 'band', x: x(b.t0), y: T, width: Math.max(1, x(b.t0 + bw) - x(b.t0)), height: y2Bottom - T }));
 
-  // median line with a min-to-max band; a gap in the data breaks the line
   const segs = []; let cur = [];
   for (const b of buckets) { if (b.med != null) cur.push(b); else if (cur.length) { segs.push(cur); cur = []; } }
   if (cur.length) segs.push(cur);
@@ -337,25 +501,21 @@ function drawChart(host, readings, alerts, from, to) {
     const y = y1(median(allLat));
     svg.append(svgEl('line', { class: 'refline', x1: L, x2: W - R, y1: y, y2: y }));
   }
-
-  // packet loss bars
   for (const b of buckets) if (b.lossAvg != null && b.lossAvg > 0)
     svg.append(svgEl('rect', { class: 'lossbar', x: x(b.t0) + 0.5, y: y2(b.lossAvg), width: Math.max(1, x(b.t0 + bw) - x(b.t0) - 1), height: y2Bottom - y2(b.lossAvg) }));
-
-  // alert markers
   for (const a of alerts) {
     const level = a.riskLevel || 'Low', ax = x(a.ts);
     svg.append(svgEl('line', { class: `al ${level}`, x1: ax, x2: ax, y1: T, y2: y2Bottom }));
     svg.append(svgEl('circle', { class: `al ${level}`, cx: ax, cy: T + 2, r: 3.5, 'stroke-dasharray': 'none' }));
   }
 
-  // hover: a cursor line and a tooltip describing the bucket under the pointer
+  // hover or touch: a cursor line and a tooltip describing the bucket under the pointer
   const cursor = svgEl('line', { class: 'cursor', y1: T, y2: y2Bottom, visibility: 'hidden' });
   const overlay = svgEl('rect', { x: L, y: T, width: plotW, height: y2Bottom - T, fill: 'transparent' });
   svg.append(cursor, overlay);
   host.append(svg);
 
-  const tip = document.createElement('div'); tip.className = 'tip'; tip.hidden = true; host.append(tip);
+  const tip = el('div', 'tip'); tip.hidden = true; host.append(tip);
   const show = e => {
     const box = svg.getBoundingClientRect();
     const vx = (e.clientX - box.left) / box.width * W;
@@ -370,8 +530,8 @@ function drawChart(host, readings, alerts, from, to) {
       if (b.lossAvg != null && b.lossAvg > 0) lines.push(`packet loss ${num(b.lossAvg)} %`);
       lines.push(`${b.n} reading${b.n === 1 ? '' : 's'}`);
     }
-    for (const a of b.alerts) lines.push(`alert: ${a.riskLevel} ${kindText(a.kind)}`);
-    tip.replaceChildren(...lines.map((t, k) => { const d = document.createElement('div'); d.textContent = t; if (k === 0) d.style.fontWeight = '600'; return d; }));
+    for (const a of b.alerts) lines.push(`alert: ${a.riskLevel} ${kindText(a.kind).toLowerCase()}`);
+    tip.replaceChildren(...lines.map((t, k) => { const d = el('div', '', t); if (k === 0) d.style.fontWeight = '600'; return d; }));
     tip.hidden = false;
     const hb = host.getBoundingClientRect();
     let left = e.clientX - hb.left + 14;
@@ -387,37 +547,52 @@ function drawChart(host, readings, alerts, from, to) {
 
 function renderRisk(r) {
   const host = $('risk'); host.replaceChildren();
-  const head = document.createElement('p');
-  const badge = document.createElement('span'); badge.className = `badge ${r.level}`; badge.textContent = `${Math.round(r.score)} ${r.level}`;
-  head.append(badge, `  ${r.summary}`);
+  const head = el('p'); head.append(el('span', `pill ${r.level}`, `${Math.round(r.score)} ${r.level}`), `  ${r.summary}`);
   host.append(head);
   for (const c of r.components) {
-    const row = document.createElement('div'); row.className = 'riskrow';
-    const name = document.createElement('span'); name.textContent = c.name;
-    const bar = document.createElement('div'); bar.className = 'bar';
-    const fill = document.createElement('i');
-    fill.className = c.fraction >= 0.66 ? 'bad' : c.fraction >= 0.33 ? 'warn' : '';
-    fill.style.width = `${Math.round(c.fraction * 100)}%`;
-    bar.append(fill);
-    const pts = document.createElement('span'); pts.textContent = `${num(c.points, 0)} pts`; pts.style.textAlign = 'right';
-    const detail = document.createElement('span'); detail.className = 'detail'; detail.textContent = c.detail;
-    row.append(name, bar, pts, detail);
+    const row = el('div', 'riskrow'), bar = el('div', 'bar'), fill = el('i', c.fraction >= 0.66 ? 'bad' : c.fraction >= 0.33 ? 'warn' : '');
+    fill.style.width = `${Math.round(c.fraction * 100)}%`; bar.append(fill);
+    const pts = el('span', '', `${num(c.points, 0)} pts`); pts.style.textAlign = 'right';
+    row.append(el('span', '', c.name), bar, pts, el('span', 'detail', c.detail));
     host.append(row);
   }
 }
 
 function renderEvents(events) {
   const host = $('events'); host.replaceChildren();
-  if (events.length === 0) { const tr = document.createElement('tr'); tr.append(td('No events yet')); host.append(tr); return; }
+  if (events.length === 0) { const tr = el('tr'); tr.append(el('td', 'muted', 'No events yet')); host.append(tr); return; }
   for (const e of events.slice(0, 8)) {
     const text = { NEW_DEVICE: 'First seen', WENT_OFFLINE: 'Went offline', IP_CHANGED: 'Address changed' }[e.type]
       || (e.type === 'CAME_ONLINE' ? `Back online${e.durationS != null ? ` after ${durText(e.durationS)}` : ''}` : e.type);
-    const tr = document.createElement('tr'); tr.append(td(fmt(e.ts)), td(text, e.type === 'WENT_OFFLINE' ? 'offline' : e.type === 'CAME_ONLINE' ? 'online' : ''));
+    const tr = el('tr'); tr.append(el('td', 'muted', fmt(e.ts)), el('td', e.type === 'WENT_OFFLINE' ? 'st offline' : e.type === 'CAME_ONLINE' ? 'st online' : '', text));
     host.append(tr);
   }
 }
 
-for (const b of $('ranges').children) b.addEventListener('click', () => { rangeHours = +b.dataset.h; renderDevice(); });
+/* ---------- wiring ---------- */
+$('search').addEventListener('input', e => { query = e.target.value; shown = PAGE; renderTable(); });
+for (const b of $('chips').children) b.addEventListener('click', () => setFilter(b.dataset.f));
+for (const th of document.querySelectorAll('th[data-sort]')) th.addEventListener('click', () => {
+  const k = th.dataset.sort;
+  if (sortKey === k) sortDir = -sortDir; else { sortKey = k; sortDir = 1; }
+  renderTable();
+});
+for (const b of $('ranges').children) b.addEventListener('click', () => { rangeHours = +b.dataset.h; syncHash(); renderDevice(); });
+$('closeBtn').addEventListener('click', closeDevice);
+$('backdrop').addEventListener('click', closeDevice);
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && selectedId != null) closeDevice(); });
+window.addEventListener('resize', () => {
+  const w = $('chart').clientWidth;
+  if (lastChart && selectedId != null && Math.abs(w - lastWidth) > 20) { lastWidth = w; drawChart($('chart'), lastChart.history, lastChart.alerts, lastChart.from, lastChart.now); }
+});
+
+// a link such as /#device=3&h=24 opens that device's details directly
+const startHash = new URLSearchParams(location.hash.slice(1));
+if (startHash.get('device')) {
+  selectedId = +startHash.get('device');
+  if ([1, 6, 24, 72].includes(+startHash.get('h'))) rangeHours = +startHash.get('h');
+  document.body.classList.add('open'); $('drawer').setAttribute('aria-hidden', 'false');
+}
 refresh(); setInterval(refresh, 10000);
 </script>
 </body>

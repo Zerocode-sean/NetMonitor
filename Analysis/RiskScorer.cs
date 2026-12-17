@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Microsoft.Extensions.Options;
 using NetMonitor.Data;
@@ -23,6 +24,7 @@ public sealed class RiskScorer(Store store, IOptions<RiskOptions> riskOptions, I
     private const string Kind = "FAULT_RISK";
     private readonly RiskOptions _r = riskOptions.Value;
     private readonly AnalysisOptions _a = analysisOptions.Value;
+    private readonly ConcurrentDictionary<long, RiskAssessment> _latest = new();   // newest assessment per device, from the last scan
 
     /// <summary>Scores every device seen in the scan at <paramref name="scanTs"/> and records an alert for those at
     /// Medium or above. Returns the number of alerts raised.</summary>
@@ -32,6 +34,7 @@ public sealed class RiskScorer(Store store, IOptions<RiskOptions> riskOptions, I
         foreach (var d in store.GetDevices().Where(d => d.Status == "online" && d.LastSeen == scanTs))
         {
             var risk = Assess(d.Id, scanTs);
+            _latest[d.Id] = risk;
             if (risk.Score < _r.MediumAt) continue;
             if (store.HasRecentPrediction(d.Id, Kind, scanTs - _r.CooldownMinutes * 60L)) continue;
 
@@ -48,13 +51,15 @@ public sealed class RiskScorer(Store store, IOptions<RiskOptions> riskOptions, I
         return raised;
     }
 
-    /// <summary>Current risk for every online device, highest first (served at /api/risk).</summary>
+    /// <summary>Current risk for every online device, highest first (served at /api/risk). Uses the assessments made at
+    /// the last scan, so the dashboard can poll this often without touching the database for every device; a device that
+    /// has no assessment yet (just after start-up) is assessed on the spot.</summary>
     public IReadOnlyList<DeviceRisk> AssessAll()
     {
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         return store.GetDevices()
             .Where(d => d.Status == "online")
-            .Select(d => new DeviceRisk(d.Id, d.Label ?? d.Ip, Assess(d.Id, now)))
+            .Select(d => new DeviceRisk(d.Id, d.Label ?? d.Ip, _latest.TryGetValue(d.Id, out var cached) ? cached : Assess(d.Id, now)))
             .OrderByDescending(x => x.Risk.Score)
             .ToList();
     }
