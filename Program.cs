@@ -21,6 +21,16 @@ if (args.Contains("--check-identity"))
 
 var builder = WebApplication.CreateBuilder(args);
 
+// Resolve the persistent database location and migrate existing data if necessary.
+string databasePath = DatabasePathResolver.Resolve(
+    builder.Configuration["Scanner:DbPath"] ?? "netmonitor.db");
+
+// Override the configured relative path with the resolved absolute path.
+builder.Configuration["Scanner:DbPath"] = databasePath;
+
+Console.WriteLine($"NetMonitor database: {databasePath}");
+
+
 builder.Services.Configure<ScannerOptions>(builder.Configuration.GetSection("Scanner"));
 builder.Services.Configure<AnalysisOptions>(builder.Configuration.GetSection("Analysis"));
 builder.Services.Configure<RiskOptions>(builder.Configuration.GetSection("Risk"));
