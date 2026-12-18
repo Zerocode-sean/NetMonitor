@@ -102,6 +102,7 @@ public static class Evaluation
         }
 
         RiskEvaluation.Run(csv);
+        PresenceEvaluation.Run(csv);
 
         File.WriteAllText("evaluation.csv", csv.ToString());
         Console.WriteLine($"\nWrote {Path.GetFullPath("evaluation.csv")}");

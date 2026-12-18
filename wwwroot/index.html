@@ -125,6 +125,10 @@
   .bar i { display: block; height: 100%; border-radius: 4px; background: var(--good); }
   .bar i.warn { background: var(--warn); } .bar i.bad { background: var(--bad); }
   .evrows td { padding: .45rem .25rem; }
+  .evrows td:first-child { width: 14rem; white-space: nowrap; }
+  .hm-null { fill: #8882; } .hm-on { fill: var(--good); } .hm-now { fill: none; stroke: currentColor; stroke-width: 1.5; }
+  .hm-label { font-size: 10px; fill: currentColor; opacity: .7; }
+  .presence-head { margin: 0 0 .5rem; }
   @media (max-width: 40rem) { th, td { padding: .5rem .6rem; } .dbody, .dhead { padding-left: .9rem; padding-right: .9rem; } }
 </style>
 </head>
@@ -187,6 +191,9 @@
     <h3>Fault risk</h3>
     <div id="risk"></div>
 
+    <h3>Usual routine</h3>
+    <div id="presence"></div>
+
     <h3>Recent events</h3>
     <table><tbody class="evrows" id="events"></tbody></table>
   </div>
@@ -220,7 +227,7 @@ const ago = ts => {
   return s < 60 ? 'just now' : s < 3600 ? `${Math.floor(s / 60)} min ago` : s < 86400 ? `${Math.floor(s / 3600)} h ago` : `${Math.floor(s / 86400)} d ago`;
 };
 const ipKey = ip => ip.split('.').reduce((a, o) => a * 256 + (+o || 0), 0);
-const kindText = k => ({ LATENCY_ANOMALY: 'Latency anomaly', FAULT_RISK: 'Fault risk' }[k] || k);
+const kindText = k => ({ LATENCY_ANOMALY: 'Latency anomaly', FAULT_RISK: 'Fault risk', PRESENCE: 'Presence' }[k] || k);
 const getJson = async url => { const r = await fetch(url); if (!r.ok) throw new Error(`${url}: ${r.status}`); return r.json(); };
 
 const HISTORY_CAP = 5000;       // the API returns at most this many newest readings
@@ -330,6 +337,7 @@ function alertText(p) {
     const d = JSON.parse(p.detailsJson);
     if (p.kind === 'LATENCY_ANOMALY') return `Latency ${d.recentMs.join(', ')} ms vs baseline ${d.baselineMeanMs} ms`;
     if (p.kind === 'FAULT_RISK') return `Risk score ${p.riskScore}: ${d.summary}`;
+    if (p.kind === 'PRESENCE') return d.summary;
   } catch { /* fall through */ }
   return p.kind;
 }
@@ -380,11 +388,12 @@ async function renderDevice() {
   const sub = $('devSub'); sub.replaceChildren();
   sub.append(el('span', `st ${dev.status}`, dev.status), `  since ${fmt(dev.statusSince)}` + (dev.mac ? `  \u00b7  ${dev.mac}${dev.isRandomizedMac ? ' (random)' : ''}` : ''));
   try {
-    const [history, preds, riskNow, events] = await Promise.all([
+    const [history, preds, riskNow, events, presence] = await Promise.all([
       getJson(`/api/devices/${dev.id}/history?hours=${rangeHours}`),
       getJson(`/api/predictions?limit=100&deviceId=${dev.id}`),
       getJson(`/api/devices/${dev.id}/risk`),
-      getJson(`/api/events?deviceId=${dev.id}&limit=200`)
+      getJson(`/api/events?deviceId=${dev.id}&limit=200`),
+      getJson(`/api/devices/${dev.id}/presence`)
     ]);
     if (seq !== renderSeq) return;            // a newer selection, range change or close is already under way
 
@@ -400,6 +409,7 @@ async function renderDevice() {
     lastChart = { history, alerts, from, now };
     drawChart($('chart'), history, alerts, from, now);
     renderRisk(riskNow);
+    renderPresence(presence);
     renderEvents(events);
   } catch (e) { console.error(e); }
 }
@@ -556,6 +566,60 @@ function renderRisk(r) {
     row.append(el('span', '', c.name), bar, pts, el('span', 'detail', c.detail));
     host.append(row);
   }
+}
+
+function renderPresence(pv) {
+  const host = $('presence'); host.replaceChildren();
+  if (pv.week.every(c => c.probability == null)) {
+    host.append(el('p', 'muted', `Not enough history yet to learn this device's routine. Forecasts begin after about a week of monitoring (${pv.daysObserved} day${pv.daysObserved === 1 ? '' : 's'} so far).`));
+    return;
+  }
+  const pct = p => `${Math.round(p * 100)}%`;
+  const head = el('p', 'presence-head');
+  const n = pv.now;
+  head.textContent = n.probability == null ? 'No forecast for the current hour.'
+    : `Right now this device is usually ${n.probability >= 0.5 ? 'online' : 'offline'} (${pct(n.probability >= 0.5 ? n.probability : 1 - n.probability)} of ${n.observations} comparable hours, ${n.basis}).`;
+  host.append(head);
+
+  // weekly map: one row per weekday (Monday first), one column per hour; darker green = more often online
+  const W = Math.max(300, Math.min(720, Math.round(host.clientWidth || 640))), narrow = W < 520;
+  const L = 34, top = 14, cw = (W - L) / 24, ch = 16, gap = 2, H = top + 7 * (ch + gap);
+  const days = [[1, 'Mon'], [2, 'Tue'], [3, 'Wed'], [4, 'Thu'], [5, 'Fri'], [6, 'Sat'], [0, 'Sun']];
+  const now = new Date();
+  const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': 'Weekly presence map' });
+  for (let h = 0; h < 24; h += narrow ? 6 : 3)
+    svg.append(svgEl('text', { class: 'hm-label', x: L + h * cw, y: 10 }, `${String(h).padStart(2, '0')}`));
+  days.forEach(([dow, name], row) => {
+    const y = top + row * (ch + gap);
+    svg.append(svgEl('text', { class: 'hm-label', x: 0, y: y + 12 }, name));
+    for (let h = 0; h < 24; h++) {
+      const c = pv.week[dow * 24 + h];
+      const rect = svgEl('rect', { x: L + h * cw + 0.5, y, width: Math.max(1, cw - 1), height: ch, rx: 2, class: c.probability == null ? 'hm-null' : 'hm-on' });
+      if (c.probability != null) rect.setAttribute('fill-opacity', (0.1 + 0.9 * c.probability).toFixed(2));
+      rect.append(svgEl('title', {}, `${name} ${String(h).padStart(2, '0')}:00: ` + (c.probability == null ? 'not enough history' : `${pct(c.probability)} online (${c.observations} comparable hours, ${c.basis})`)));
+      svg.append(rect);
+      if (dow === now.getDay() && h === now.getHours())
+        svg.append(svgEl('rect', { class: 'hm-now', x: L + h * cw + 0.5, y, width: Math.max(1, cw - 1), height: ch, rx: 2 }));
+    }
+  });
+  host.append(svg);
+  host.append(el('p', 'legend', 'Weekly map: how often this device is online in each hour (darker = more often). The outlined cell is now.'));
+
+  // next 24 hours: expected chance of being online, hour by hour
+  const bh = 46, H2 = bh + 22, bw = (W - L) / 24;
+  const strip = svgEl('svg', { viewBox: `0 0 ${W} ${H2}`, role: 'img', 'aria-label': 'Forecast for the next 24 hours' });
+  pv.nextHours.forEach((c, i) => {
+    const x = L + i * bw, hour = new Date(c.ts * 1000).getHours();
+    if (c.probability == null) strip.append(svgEl('rect', { class: 'hm-null', x: x + 0.5, y: bh - 3, width: Math.max(1, bw - 1), height: 3 }));
+    else {
+      const bar = svgEl('rect', { class: 'hm-on', x: x + 0.5, y: bh - c.probability * bh, width: Math.max(1, bw - 1), height: Math.max(1, c.probability * bh), rx: 2 });
+      bar.append(svgEl('title', {}, `${String(hour).padStart(2, '0')}:00: ${pct(c.probability)} chance online`));
+      strip.append(bar);
+    }
+    if (i % (narrow ? 6 : 3) === 0) strip.append(svgEl('text', { class: 'hm-label', x, y: bh + 14 }, `${String(hour).padStart(2, '0')}:00`));
+  });
+  strip.append(svgEl('text', { class: 'hm-label', x: 0, y: 10 }, '100%'), svgEl('text', { class: 'hm-label', x: 0, y: bh }, '0%'));
+  host.append(el('h3', '', 'Next 24 hours'), strip);
 }
 
 function renderEvents(events) {

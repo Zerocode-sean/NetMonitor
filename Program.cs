@@ -24,9 +24,11 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.Configure<ScannerOptions>(builder.Configuration.GetSection("Scanner"));
 builder.Services.Configure<AnalysisOptions>(builder.Configuration.GetSection("Analysis"));
 builder.Services.Configure<RiskOptions>(builder.Configuration.GetSection("Risk"));
+builder.Services.Configure<PresenceOptions>(builder.Configuration.GetSection("Presence"));
 builder.Services.AddSingleton<Store>();
 builder.Services.AddSingleton<LatencyAnalyzer>();
 builder.Services.AddSingleton<RiskScorer>();
+builder.Services.AddSingleton<PresenceMonitor>();
 builder.Services.AddHostedService<ScannerWorker>();
 
 var app = builder.Build();
@@ -71,6 +73,7 @@ app.MapPost("/api/devices/{id:long}/inject-latency",
             diagnosis = analyzer.DiagnoseDevice(id)
         });
     });
+app.MapGet("/api/devices/{id:long}/presence", (long id, PresenceMonitor presence) => presence.View(id));
 app.MapGet("/api/risk", (RiskScorer scorer) => scorer.AssessAll());
 app.MapGet("/api/devices/{id:long}/risk",
     (long id, RiskScorer scorer) => scorer.Assess(id, DateTimeOffset.UtcNow.ToUnixTimeSeconds()));

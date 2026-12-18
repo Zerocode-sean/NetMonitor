@@ -115,3 +115,28 @@ public sealed class RiskOptions
     public int TrendBaselineReadings { get; set; } = 200; // older readings used to judge what is normal
     public int CooldownMinutes { get; set; } = 30;        // minimum time between risk alerts for one device
 }
+
+/// <summary>Tuning for the presence forecast. Every value has a default; the "Presence" section of appsettings.json is optional.</summary>
+public sealed class PresenceOptions
+{
+    /// <summary>Readings an hour needs before it counts as an observation (an hour the app barely saw says little).</summary>
+    public int MinSamplesPerHour { get; set; } = 5;
+    /// <summary>Observations of the same weekday and hour needed to forecast from that exact slot.</summary>
+    public int MinWeeklyObservations { get; set; } = 6;
+    /// <summary>Observations needed to forecast from weekday/weekend pooling, or from the hour of day alone.</summary>
+    public int MinDaytypeObservations { get; set; } = 4;
+    /// <summary>"Usually online": at least this share of comparable hours...</summary>
+    public double ExpectedOnlineAt { get; set; } = 0.85;
+    /// <summary>...and the 95% lower confidence bound of that share is at least this, so a few lucky hours do not count.</summary>
+    public double ConfidenceLower { get; set; } = 0.6;
+    /// <summary>"Usually offline": at most this share of comparable hours...</summary>
+    public double ExpectedOfflineAt { get; set; } = 0.1;
+    /// <summary>...and the 95% upper confidence bound is at most this.</summary>
+    public double ConfidenceUpper { get; set; } = 0.3;
+    /// <summary>Offline this long while usually online raises an absence alert.</summary>
+    public int AbsenceMinutes { get; set; } = 30;
+    /// <summary>Online this long while usually offline raises an unusual-presence alert.</summary>
+    public int UnusualPresenceMinutes { get; set; } = 15;
+    public int CooldownMinutes { get; set; } = 120;
+    public int ProfileRefreshMinutes { get; set; } = 60;
+}

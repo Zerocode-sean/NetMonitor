@@ -1,5 +1,6 @@
 using Microsoft.Data.Sqlite;
 using Microsoft.Extensions.Options;
+using NetMonitor.Analysis;
 
 namespace NetMonitor.Data;
 
@@ -154,6 +155,22 @@ public sealed class Store
         Exec(conn, tx, "DELETE FROM readings WHERE ts < $c", ("$c", cutoff));
         Exec(conn, tx, "DELETE FROM scans WHERE started_at < $c", ("$c", cutoff));
         tx.Commit();
+    }
+
+    /// <summary>Per-hour counts of readings and 'up' readings for one device, oldest first: recent raw readings plus the
+    /// hourly rollups of older ones. Hours at or after <paramref name="beforeTs"/> (the hour still in progress) are left out.</summary>
+    public IReadOnlyList<HourObservation> GetHourlyPresence(long deviceId, long beforeTs)
+    {
+        using var conn = Open();
+        return Query(conn,
+            @"SELECT h, SUM(n), SUM(up) FROM (
+                  SELECT ts/3600*3600 AS h, COUNT(*) AS n, SUM(status='up') AS up
+                  FROM readings WHERE device_id=$d AND ts < $b GROUP BY h
+                  UNION ALL
+                  SELECT hour_start, samples, up_samples FROM readings_hourly WHERE device_id=$d AND hour_start < $b
+              ) GROUP BY h ORDER BY h",
+            r => new HourObservation(r.GetInt64(0), (int)r.GetInt64(1), (int)r.GetInt64(2)),
+            ("$d", deviceId), ("$b", beforeTs));
     }
 
     public IReadOnlyList<DeviceDto> GetDevices()
