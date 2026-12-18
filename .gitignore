@@ -8,3 +8,9 @@ obj/
 *.db-shm
 *.db-wal
 appsettings.Development.json
+
+# Published application builds
+publish/
+
+# SQLite journal files
+*.db-journal
