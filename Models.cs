@@ -39,11 +39,11 @@ public sealed record HostResult(
     public bool PortOpen(int port) => Ports.Any(p => p.Port == port && p.Open);
 }
 
-public sealed record DeviceRow(long Id, string Key, string Status, int MissCount, long LastSeen, long StatusSince, string Ip);
+public sealed record DeviceRow(long Id, string Key, string Status, int MissCount, long LastSeen, long StatusSince, string Ip, string? NetworkId);
 
 public sealed record DeviceDto(
     long Id, string? Mac, string Ip, string? Label, string Status,
-    long StatusSince, long LastSeen, bool IsRandomizedMac);
+    long StatusSince, long LastSeen, bool IsRandomizedMac, string? NetworkId = null, bool OnCurrentNetwork = true);
 
 public sealed record SummaryDto(
     int TotalDevices, int Online, int Offline,
@@ -140,3 +140,24 @@ public sealed class PresenceOptions
     public int CooldownMinutes { get; set; } = 120;
     public int ProfileRefreshMinutes { get; set; } = 60;
 }
+
+/// <summary>Who is running the research programme and how to reach them. Sharing stays off until a contact address is set.</summary>
+public sealed class ResearchOptions
+{
+    public string ProjectName { get; set; } = "NetMonitor research";
+    /// <summary>Required for sharing to be available: people must be able to ask questions and withdraw their data.</summary>
+    public string ContactEmail { get; set; } = "";
+    /// <summary>Where to send the exported file, in plain words (for example a link or an address).</summary>
+    public string SendInstructions { get; set; } = "";
+    public string RetentionNote { get; set; } = "Shared data is kept for the duration of the research project, then deleted or fully anonymised.";
+}
+
+public sealed record ConsentRequest(bool Granted);
+
+// Rows the research export reads. Internal ids and keys are replaced by pseudonyms before anything is written out.
+public sealed record ExportDevice(long Id, string Key, string? NetworkId, bool RandomizedMac, long FirstSeen);
+public sealed record ExportNetwork(string NetworkId, long FirstSeen, long LastSeen, string? LinkType);
+public sealed record RawReading(long DeviceId, long Ts, string Status, double? LatencyMs, double? LossPct);
+public sealed record HourlyRow(long DeviceId, long HourStart, int Samples, int UpSamples, double? AvgLatencyMs, double? MaxLatencyMs, double? AvgLossPct);
+public sealed record ExportEvent(long DeviceId, long Ts, string Type, long? DurationS);
+public sealed record ExportAlert(long? DeviceId, long Ts, string Kind, double? Score, string? Level, string? Verdict);

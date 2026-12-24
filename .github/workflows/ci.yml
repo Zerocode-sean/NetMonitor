@@ -29,3 +29,9 @@ jobs:
 
       - name: Build
         run: dotnet build --no-restore -c Release
+
+      - name: Check identity handling
+        run: dotnet run --project NetMonitor.csproj -c Release --no-build -- --check-identity
+
+      - name: Check research export
+        run: dotnet run --project NetMonitor.csproj -c Release --no-build -- --check-export

@@ -48,6 +48,12 @@ jobs:
       - name: Build application
         run: dotnet build --no-restore -c Release
 
+      - name: Check identity handling
+        run: dotnet run --project NetMonitor.csproj -c Release --no-build -- --check-identity
+
+      - name: Check research export
+        run: dotnet run --project NetMonitor.csproj -c Release --no-build -- --check-export
+
       - name: Publish self-contained application
         run: >
           dotnet publish NetMonitor.csproj

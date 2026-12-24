@@ -85,15 +85,60 @@ public static class IdentityCheck
             Check("two devices stay separate", db.Store.GetDevices().Count == 2, $"{db.Store.GetDevices().Count} device(s)");
         }
 
+        // 7. Leaving a network is not an outage: its devices are left alone while this computer is elsewhere.
+        using (var db = new TempDb())
+        {
+            ScanOn(db.Store, t0, NetA, ("10.0.0.5", Mac1), ("10.0.0.6", Mac2));
+            ScanOn(db.Store, t0 + 60, NetA, ("10.0.0.5", Mac1), ("10.0.0.6", Mac2));
+            for (int i = 0; i < 4; i++) ScanOn(db.Store, t0 + 3600 + i * 60, NetB, ("192.168.1.9", "aa:bb:cc:00:00:09"));
+            int offline = db.Store.GetEvents(100, null).Count(e => e.Type == "WENT_OFFLINE");
+            int down = db.Store.GetHistory(db.Store.GetDevices().First(d => d.Mac == Mac1).Id, 6).Count(r => r.Status == "down");
+            Check("leaving a network causes no outages", offline == 0 && down == 0, $"{offline} outage event(s), {down} 'down' reading(s)");
+        }
+
+        // 8. Back on the first network after a long time away: the missing device goes offline, and its outage starts when
+        //    watching resumed, not hours earlier.
+        using (var db = new TempDb())
+        {
+            ScanOn(db.Store, t0, NetA, ("10.0.0.5", Mac1), ("10.0.0.6", Mac2));
+            ScanOn(db.Store, t0 + 60, NetA, ("10.0.0.5", Mac1), ("10.0.0.6", Mac2));
+            ScanOn(db.Store, t0 + 3600, NetB, ("192.168.1.9", "aa:bb:cc:00:00:09"));
+            ScanOn(db.Store, t0 + 7200, NetA, ("10.0.0.5", Mac1));
+            ScanOn(db.Store, t0 + 7260, NetA, ("10.0.0.5", Mac1));
+            var gone = db.Store.GetDevices().First(d => d.Mac == Mac2);
+            Check("outage after a break starts when watching resumed", gone.Status == "offline" && gone.StatusSince == t0 + 7200,
+                  $"{gone.Status}, outage began {gone.StatusSince - t0} s after the first scan (expected 7200)");
+        }
+
+        // 9. The same device (same MAC) on another network is the same device; the same address with no MAC on two
+        //    networks is two devices.
+        using (var db = new TempDb())
+        {
+            ScanOn(db.Store, t0, NetA, ("10.0.0.5", Mac1));
+            ScanOn(db.Store, t0 + 3600, NetB, ("192.168.1.5", Mac1));
+            var d = db.Store.GetDevices();
+            Check("same MAC on another network is one device", d.Count == 1 && d[0].NetworkId == NetB, $"{d.Count} device(s)");
+        }
+        using (var db = new TempDb())
+        {
+            ScanOn(db.Store, t0, NetA, ("10.0.0.5", null));
+            ScanOn(db.Store, t0 + 3600, NetB, ("10.0.0.5", null));
+            Check("same address without a MAC on two networks is two devices", db.Store.GetDevices().Count == 2, $"{db.Store.GetDevices().Count} device(s)");
+        }
+
         Console.WriteLine(failures == 0 ? "\nAll identity checks passed." : $"\n{failures} identity check(s) FAILED.");
         Environment.ExitCode = failures == 0 ? 0 : 1;
     }
 
-    private static void Scan(Store store, long ts, params (string Ip, string? Mac)[] hosts)
+    private const string NetA = "10.0.0.0/24|10.0.0.1", NetB = "192.168.1.0/24|192.168.1.1";
+
+    private static void Scan(Store store, long ts, params (string Ip, string? Mac)[] hosts) => ScanOn(store, ts, NetA, hosts);
+
+    private static void ScanOn(Store store, long ts, string networkId, params (string Ip, string? Mac)[] hosts)
     {
         var results = hosts.Select(h => new HostResult(h.Ip, 3, 3, 1.0, Array.Empty<PortResult>())).ToList();
         var arp = hosts.Where(h => h.Mac is not null).ToDictionary(h => h.Ip, h => h.Mac!);
-        store.SaveScan(ts, ts + 5, "test", 254, results, arp, 2, 10);
+        store.SaveScan(ts, ts + 5, "test", 254, results, arp, 2, networkId, 10);
     }
 
     /// <summary>A throwaway database that is deleted afterwards.</summary>

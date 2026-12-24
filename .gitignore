@@ -19,3 +19,7 @@ publish/
 /packages/windows-x64/
 /packages/linux-x64/
 /packages/*.zip
+
+# Generated evaluation output
+/evaluation.csv
+

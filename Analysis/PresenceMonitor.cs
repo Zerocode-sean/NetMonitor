@@ -35,7 +35,7 @@ public sealed class PresenceMonitor(Store store, IOptions<PresenceOptions> optio
     }
 
     /// <summary>Checks every device against its routine and records alerts. Returns the number raised.</summary>
-    public int Run(long scanTs)
+    public int Run(long scanTs, string networkId)
     {
         // Time before this monitor started watching is not counted: after the app has been off, every device would
         // otherwise look as if it had been missing for hours.
@@ -43,7 +43,7 @@ public sealed class PresenceMonitor(Store store, IOptions<PresenceOptions> optio
         var local = DateTimeOffset.FromUnixTimeSeconds(scanTs).ToLocalTime();
 
         int raised = 0;
-        foreach (var d in store.GetDevices())
+        foreach (var d in store.GetDevices().Where(d => d.NetworkId == networkId))   // devices on other networks are not here, which is not an absence
         {
             var expect = ProfileFor(d.Id, scanTs).Expect(local.DayOfWeek, local.Hour, _o);
             if (expect is null) continue;

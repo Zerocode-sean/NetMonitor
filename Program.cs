@@ -2,12 +2,20 @@ using NetMonitor;
 using Microsoft.Extensions.Options;
 using NetMonitor.Analysis;
 using NetMonitor.Data;
+using NetMonitor.Research;
 using NetMonitor.Scanner;
 
 // "dotnet run -- --evaluate" measures the latency detector on synthetic traces and exits (no web server).
 if (args.Contains("--evaluate"))
 {
     Evaluation.Run();
+    return;
+}
+
+// "dotnet run -- --check-export" checks that the research export contains no addresses, MACs or names, and that consent is respected.
+if (args.Contains("--check-export"))
+{
+    ExportCheck.Run();
     return;
 }
 
@@ -21,24 +29,24 @@ if (args.Contains("--check-identity"))
 
 var builder = WebApplication.CreateBuilder(args);
 
-// Resolve the persistent database location and migrate existing data if necessary.
-string databasePath = DatabasePathResolver.Resolve(
-    builder.Configuration["Scanner:DbPath"] ?? "netmonitor.db");
-
-// Override the configured relative path with the resolved absolute path.
-builder.Configuration["Scanner:DbPath"] = databasePath;
-
-Console.WriteLine($"NetMonitor database: {databasePath}");
-
+// Only answer requests addressed to this computer. This stops a web page in the user's browser from reaching the API under
+// another host name (DNS rebinding). appsettings.json can override it.
+if (string.IsNullOrEmpty(builder.Configuration["AllowedHosts"]))
+    builder.Configuration["AllowedHosts"] = "localhost;127.0.0.1;[::1]";
 
 builder.Services.Configure<ScannerOptions>(builder.Configuration.GetSection("Scanner"));
 builder.Services.Configure<AnalysisOptions>(builder.Configuration.GetSection("Analysis"));
 builder.Services.Configure<RiskOptions>(builder.Configuration.GetSection("Risk"));
 builder.Services.Configure<PresenceOptions>(builder.Configuration.GetSection("Presence"));
+builder.Services.Configure<ResearchOptions>(builder.Configuration.GetSection("Research"));
 builder.Services.AddSingleton<Store>();
+builder.Services.AddSingleton<NetworkState>();
 builder.Services.AddSingleton<LatencyAnalyzer>();
 builder.Services.AddSingleton<RiskScorer>();
 builder.Services.AddSingleton<PresenceMonitor>();
+builder.Services.AddSingleton<InstallIdentity>();
+builder.Services.AddSingleton<ResearchExport>();
+builder.Services.AddSingleton<ResearchService>();
 builder.Services.AddHostedService<ScannerWorker>();
 
 var app = builder.Build();
@@ -47,7 +55,9 @@ app.UseDefaultFiles();   // serves wwwroot/index.html at /
 app.UseStaticFiles();
 
 app.MapGet("/api/summary", (Store store) => store.GetSummary());
-app.MapGet("/api/devices", (Store store) => store.GetDevices());
+app.MapGet("/api/devices", (Store store, NetworkState network) =>
+    store.GetDevices().Select(d => d with { OnCurrentNetwork = network.Id is null || d.NetworkId == network.Id }));
+app.MapGet("/api/network", (NetworkState network) => new { id = network.Id, subnet = network.Subnet });
 app.MapGet("/api/devices/{id:long}/history",
     (long id, int? hours, Store store) => store.GetHistory(id, Math.Clamp(hours ?? 24, 1, 336)));
 app.MapGet("/api/events",
@@ -84,7 +94,31 @@ app.MapPost("/api/devices/{id:long}/inject-latency",
         });
     });
 app.MapGet("/api/devices/{id:long}/presence", (long id, PresenceMonitor presence) => presence.View(id));
-app.MapGet("/api/risk", (RiskScorer scorer) => scorer.AssessAll());
+// Sharing data for research: status and consent text, a preview, consent changes, and the download. Changes and the download
+// need the X-NetMonitor header, which only this application's own page sends.
+app.MapGet("/api/research", (ResearchService research) => research.Status());
+app.MapGet("/api/research/preview", (int? days, ResearchService research) => research.Preview(Math.Clamp(days ?? 14, 1, 90)));
+app.MapPost("/api/research/consent", (HttpRequest request, ConsentRequest body, ResearchService research) =>
+{
+    if (!RequestGuard.IsFromApp(request)) return Results.BadRequest(new { error = "Missing X-NetMonitor header." });
+    research.SetConsent(body.Granted);
+    return Results.Ok(research.Status());
+});
+app.MapPost("/api/research/export", (HttpRequest request, int? days, ResearchService research) =>
+{
+    if (!RequestGuard.IsFromApp(request)) return Results.BadRequest(new { error = "Missing X-NetMonitor header." });
+    var file = research.Export(Math.Clamp(days ?? 14, 1, 90));
+    return file is null
+        ? Results.Json(new { error = "Consent has not been given, or sharing is not set up in this build." }, statusCode: 403)
+        : Results.File(file, "application/gzip", research.FileName());
+});
+app.MapPost("/api/research/reset-id", (HttpRequest request, InstallIdentity identity, ResearchService research) =>
+{
+    if (!RequestGuard.IsFromApp(request)) return Results.BadRequest(new { error = "Missing X-NetMonitor header." });
+    identity.Reset();
+    return Results.Ok(research.Status());
+});
+app.MapGet("/api/risk", (RiskScorer scorer, NetworkState network) => scorer.AssessAll(network.Id));
 app.MapGet("/api/devices/{id:long}/risk",
     (long id, RiskScorer scorer) => scorer.Assess(id, DateTimeOffset.UtcNow.ToUnixTimeSeconds()));
 app.MapGet("/api/predictions",

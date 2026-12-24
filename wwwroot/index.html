@@ -19,6 +19,10 @@
   .top { position: sticky; top: 0; z-index: 5; background: Canvas; border-bottom: 1px solid var(--line); }
   .top-in { max-width: 74rem; margin: 0 auto; padding: .7rem 1rem; display: flex; align-items: center; gap: 1rem; }
   .brand { font-weight: 700; font-size: 1.15rem; letter-spacing: .01em; }
+  .net { font-size: .85rem; }
+  .linkbtn { margin-left: auto; background: none; border: 1px solid var(--line); border-radius: .5rem; padding: .3rem .8rem; cursor: pointer; }
+  .linkbtn:hover { border-color: var(--accent); }
+  .linkbtn + .live { margin-left: 0; }
   .live { margin-left: auto; font-size: .85rem; color: var(--muted); white-space: nowrap; }
   .live::before { content: ""; display: inline-block; width: .55rem; height: .55rem; border-radius: 50%; background: var(--good); margin-right: .4rem; }
   .live.stale::before, .live.down::before { background: var(--bad); }
@@ -60,6 +64,7 @@
   .devcell b { font-weight: 600; } .devcell div.sub { font-size: .8rem; color: var(--muted); }
   .st { white-space: nowrap; }
   .st::before { content: ""; display: inline-block; width: .5rem; height: .5rem; border-radius: 50%; margin-right: .45rem; background: var(--muted); }
+  .st.elsewhere::before { background: var(--muted); }
   .st.online::before { background: var(--good); } .st.offline::before { background: var(--bad); }
   .pill { display: inline-block; min-width: 3.6rem; text-align: center; padding: .1rem .55rem; border-radius: 1rem; font-size: .8rem; font-weight: 600; border: 1px solid transparent; }
   .pill.Low { color: var(--muted); border-color: var(--line); }
@@ -129,12 +134,29 @@
   .hm-null { fill: #8882; } .hm-on { fill: var(--good); } .hm-now { fill: none; stroke: currentColor; stroke-width: 1.5; }
   .hm-label { font-size: 10px; fill: currentColor; opacity: .7; }
   .presence-head { margin: 0 0 .5rem; }
+  dialog { border: 1px solid var(--line); border-radius: .75rem; background: Canvas; color: CanvasText; padding: 0; width: min(44rem, 94vw); max-height: 92vh; }
+  dialog::backdrop { background: #0008; }
+  .dlg { padding: 1rem 1.25rem 1.25rem; max-height: 92vh; overflow-y: auto; }
+  .dlg-head { display: flex; align-items: center; gap: 1rem; }
+  .dlg-head h2 { margin: 0; font-size: 1.15rem; }
+  .dlg h3 { margin: 1.2rem 0 .3rem; font-size: .95rem; }
+  .dlg ul { margin: .2rem 0; padding-left: 1.2rem; } .dlg li { margin: .25rem 0; }
+  .dlg .cols { display: grid; grid-template-columns: 1fr 1fr; gap: 0 1.25rem; } @media (max-width: 40rem) { .dlg .cols { grid-template-columns: 1fr; } }
+  .btn { border: 1px solid var(--line); background: Canvas; color: inherit; border-radius: .5rem; padding: .45rem .9rem; cursor: pointer; font: inherit; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn:disabled { opacity: .45; cursor: not-allowed; }
+  .row { display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; margin: .6rem 0; }
+  pre.excerpt { max-height: 14rem; overflow: auto; background: #8881; border: 1px solid var(--line); border-radius: .5rem; padding: .6rem; font-size: .78rem; }
+  .notice { border: 1px solid var(--warn); border-radius: .5rem; padding: .6rem .8rem; background: #d9820014; }
+  .okline { color: var(--good); font-weight: 600; }
   @media (max-width: 40rem) { th, td { padding: .5rem .6rem; } .dbody, .dhead { padding-left: .9rem; padding-right: .9rem; } }
 </style>
 </head>
 <body>
 <header class="top"><div class="top-in">
   <span class="brand">NetMonitor</span>
+  <span class="net muted" id="net"></span>
+  <button class="linkbtn" id="shareBtn">Share data</button>
   <span class="live" id="live">Connecting...</span>
 </div></header>
 
@@ -148,7 +170,7 @@
         <input type="search" id="search" placeholder="Search by address, MAC or name" aria-label="Search devices">
         <div class="chips" id="chips" role="group" aria-label="Filter devices">
           <button data-f="all" class="active">All</button><button data-f="online">Online</button>
-          <button data-f="offline">Offline</button><button data-f="risk">At risk</button>
+          <button data-f="offline">Offline</button><button data-f="risk">At risk</button><button data-f="elsewhere">Other networks</button>
         </div>
       </div>
       <div class="wrap">
@@ -168,6 +190,13 @@
     </section>
   </div>
 </main>
+
+<dialog id="research" aria-labelledby="rTitle">
+  <div class="dlg">
+    <div class="dlg-head"><h2 id="rTitle">Share data for research</h2><button id="rClose" class="linkbtn" aria-label="Close">&#10005;</button></div>
+    <div id="rBody"></div>
+  </div>
+</dialog>
 
 <div id="backdrop"></div>
 <aside id="drawer" role="dialog" aria-modal="true" aria-labelledby="devTitle" aria-hidden="true">
@@ -232,17 +261,19 @@ const getJson = async url => { const r = await fetch(url); if (!r.ok) throw new 
 
 const HISTORY_CAP = 5000;       // the API returns at most this many newest readings
 const PAGE = 20;                // devices shown before "Show more"
-let devices = [], risk = new Map(), summary = null;
+let devices = [], risk = new Map(), summary = null, network = null;
+const here = d => d.onCurrentNetwork !== false;     // false for devices last seen on a different network
 let filter = 'all', query = '', sortKey = 'attention', sortDir = 1, shown = PAGE;
 let selectedId = null, rangeHours = 6, renderSeq = 0, lastChart = null, lastWidth = 0;
 
 /* ---------- polling: summary, device list, alerts ---------- */
 async function refresh() {
   try {
-    const [sum, devs, preds, riskList] = await Promise.all([
-      getJson('/api/summary'), getJson('/api/devices'), getJson('/api/predictions?limit=8'), getJson('/api/risk')
+    const [sum, devs, preds, riskList, net] = await Promise.all([
+      getJson('/api/summary'), getJson('/api/devices'), getJson('/api/predictions?limit=8'), getJson('/api/risk'), getJson('/api/network')
     ]);
-    summary = sum; devices = devs;
+    summary = sum; devices = devs; network = net;
+    $('net').textContent = net.subnet ? `on ${net.subnet}` : '';
     risk = new Map(riskList.map(x => [x.deviceId, x.risk]));
     renderKpis(); renderTable(); renderFeed(preds);
     const live = $('live');
@@ -256,15 +287,17 @@ async function refresh() {
   if (selectedId != null) await renderDevice();
 }
 
-const atRisk = d => { const r = risk.get(d.id); return r && r.level !== 'Low'; };
+const atRisk = d => { const r = risk.get(d.id); return here(d) && r && r.level !== 'Low'; };
 
 function renderKpis() {
   const host = $('kpis'); host.replaceChildren();
+  const mine = devices.filter(here), away = devices.length - mine.length;
   const items = [
-    ['Devices', devices.length, 'all', ''], ['Online', devices.filter(d => d.status === 'online').length, 'online', ''],
-    ['Offline', devices.filter(d => d.status === 'offline').length, 'offline', devices.some(d => d.status === 'offline') ? 'bad' : ''],
+    ['Devices on this network', mine.length, 'all', ''], ['Online', mine.filter(d => d.status === 'online').length, 'online', ''],
+    ['Offline', mine.filter(d => d.status === 'offline').length, 'offline', mine.some(d => d.status === 'offline') ? 'bad' : ''],
     ['At risk', devices.filter(atRisk).length, 'risk', devices.some(atRisk) ? 'warn' : '']
   ];
+  if (away > 0) items.push(['Seen on other networks', away, 'elsewhere', '']);
   for (const [label, value, f, tone] of items) {
     const b = el('button', `kpi ${tone}${filter === f ? ' active' : ''}`);
     b.append(el('b', '', value), el('span', '', label));
@@ -287,6 +320,7 @@ function setFilter(f) {
 function visibleDevices() {
   const q = query.trim().toLowerCase();
   const list = devices.filter(d => {
+    if (filter === 'elsewhere') { if (here(d)) return false; } else if (!here(d)) return false;   // other networks only appear under their own filter
     if (filter === 'online' && d.status !== 'online') return false;
     if (filter === 'offline' && d.status !== 'offline') return false;
     if (filter === 'risk' && !atRisk(d)) return false;
@@ -313,8 +347,8 @@ function renderTable() {
     const name = el('td', 'devcell');
     name.append(el('b', 'mono', d.label || d.ip),
                 el('div', 'sub', [d.label ? d.ip : null, d.mac ? d.mac + (d.isRandomizedMac ? ' (random)' : '') : null].filter(Boolean).join('  \u00b7  ')));
-    const status = el('td', `st ${d.status}`, d.status);
-    const r = risk.get(d.id), riskCell = el('td');
+    const status = here(d) ? el('td', `st ${d.status}`, d.status) : el('td', 'st elsewhere', 'other network');
+    const r = here(d) ? risk.get(d.id) : null, riskCell = el('td');
     if (r) { const p = el('span', `pill ${r.level}`, `${Math.round(r.score)} ${r.level}`); riskCell.append(p); } else riskCell.textContent = '-';
     const seen = el('td', 'muted', ago(d.lastSeen)); seen.title = fmt(d.lastSeen);
     tr.append(name, status, riskCell, seen);
@@ -323,7 +357,7 @@ function renderTable() {
     rows.append(tr);
   }
   if (list.length === 0) {
-    const tr = el('tr'), c = el('td', 'empty', devices.length ? 'No devices match.' : 'No devices found yet.'); c.colSpan = 4; tr.append(c); rows.append(tr);
+    const tr = el('tr'), c = el('td', 'empty', devices.length ? (filter === 'all' && !query ? 'No devices on this network yet.' : 'No devices match.') : 'No devices found yet.'); c.colSpan = 4; tr.append(c); rows.append(tr);
   }
   const more = $('more'); more.replaceChildren();
   more.append(el('span', '', `Showing ${Math.min(shown, list.length)} of ${list.length}`));
@@ -386,7 +420,7 @@ async function renderDevice() {
   const seq = ++renderSeq;
   $('devTitle').textContent = dev.label ? `${dev.label} (${dev.ip})` : dev.ip;
   const sub = $('devSub'); sub.replaceChildren();
-  sub.append(el('span', `st ${dev.status}`, dev.status), `  since ${fmt(dev.statusSince)}` + (dev.mac ? `  \u00b7  ${dev.mac}${dev.isRandomizedMac ? ' (random)' : ''}` : ''));
+  sub.append(here(dev) ? el('span', `st ${dev.status}`, dev.status) : el('span', 'st elsewhere', 'on another network'), (here(dev) ? `  since ${fmt(dev.statusSince)}` : `  last seen ${fmt(dev.lastSeen)}`) + (dev.mac ? `  \u00b7  ${dev.mac}${dev.isRandomizedMac ? ' (random)' : ''}` : ''));
   try {
     const [history, preds, riskNow, events, presence] = await Promise.all([
       getJson(`/api/devices/${dev.id}/history?hours=${rangeHours}`),
@@ -633,7 +667,99 @@ function renderEvents(events) {
   }
 }
 
+/* ---------- sharing data for research ---------- */
+const post = (url, body) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-NetMonitor': '1' }, body: body === undefined ? undefined : JSON.stringify(body) });
+
+async function openResearch() {
+  $('research').showModal();
+  await renderResearch();
+}
+
+async function renderResearch(known) {
+  const host = $('rBody'); host.replaceChildren();
+  let st;
+  try { st = known || await getJson('/api/research'); } catch (e) { host.append(el('p', 'notice', 'Could not load the sharing settings.')); return; }
+
+  if (!st.enabled) {
+    host.append(el('p', 'notice', 'Sharing is not set up in this build, so nothing can be exported. The publisher has not added a contact address.'));
+    return;
+  }
+  host.append(el('p', '', `NetMonitor can create a file that helps ${st.projectName} build better fault prediction. Sharing is optional and nothing is sent automatically: you download a file, look at what is in it, and decide whether to send it.`));
+  const cols = el('div', 'cols'), left = el('div'), right = el('div');
+  left.append(el('h3', '', 'What the file contains'));
+  const inc = el('ul'); for (const t of st.included) inc.append(el('li', '', t)); left.append(inc);
+  right.append(el('h3', '', 'What it never contains'));
+  const nev = el('ul'); for (const t of st.neverIncluded) nev.append(el('li', '', t)); right.append(nev);
+  cols.append(left, right); host.append(cols);
+  host.append(el('h3', '', 'Good to know'));
+  const notes = el('ul'); for (const t of st.notes) notes.append(el('li', '', t)); notes.append(el('li', '', st.retentionNote)); host.append(notes);
+  host.append(el('p', 'muted', `Contact: ${st.contactEmail}`));
+
+  // consent
+  host.append(el('h3', '', 'Your choice'));
+  if (st.consentGranted) {
+    const row = el('div', 'row');
+    row.append(el('span', 'okline', `You agreed on ${fmt(st.consentAt)}.`));
+    const w = el('button', 'btn', 'Withdraw consent'); w.addEventListener('click', async () => { await post('/api/research/consent', { granted: false }); renderResearch(); });
+    row.append(w); host.append(row);
+  } else {
+    const label = el('label', 'row'), box = el('input'); box.type = 'checkbox'; box.id = 'rAgree';
+    label.append(box, ' I have read the above and agree to share the file I choose to send.');
+    const agree = el('button', 'btn primary', 'Agree'); agree.disabled = true;
+    box.addEventListener('change', () => { agree.disabled = !box.checked; });
+    agree.addEventListener('click', async () => { agree.disabled = true; await post('/api/research/consent', { granted: true }); renderResearch(); });
+    host.append(label, agree);
+  }
+
+  // preview
+  host.append(el('h3', '', 'Preview'));
+  const pv = el('div'), pvBtn = el('button', 'btn', 'Show what would be in the file');
+  pvBtn.addEventListener('click', async () => {
+    pvBtn.disabled = true; pv.replaceChildren(el('p', 'muted', 'Preparing the preview...'));
+    try {
+      const r = await getJson('/api/research/preview?days=14'), m = r.summary;
+      pv.replaceChildren(
+        el('p', '', `The last 14 days would contain ${m.devices} device${m.devices === 1 ? '' : 's'} on ${m.networks} network${m.networks === 1 ? '' : 's'}: ${m.seriesRows.toLocaleString()} five-minute summaries, ${m.hourlyRows.toLocaleString()} hourly summaries, ${m.events.toLocaleString()} outage events and ${m.alerts.toLocaleString()} alerts, about ${Math.max(1, Math.round(m.approxCompressedBytes / 1024)).toLocaleString()} KB compressed.`),
+        el('p', 'muted', 'Below is exactly how the file is written. Only the first few rows of each list are shown.'),
+        el('pre', 'excerpt', r.excerpt));
+    } catch { pv.replaceChildren(el('p', 'notice', 'Could not prepare the preview.')); }
+    pvBtn.disabled = false;
+  });
+  host.append(pvBtn, pv);
+
+  // download
+  host.append(el('h3', '', 'Download'));
+  const dl = el('div', 'row'), sel = el('select');
+  for (const [d, t] of [[7, 'Last 7 days'], [14, 'Last 14 days (all detailed data)'], [30, 'Last 30 days'], [90, 'Last 90 days']]) { const o = el('option', '', t); o.value = d; if (d === 14) o.selected = true; sel.append(o); }
+  const go = el('button', 'btn primary', 'Download the file'); go.disabled = !st.consentGranted;
+  const msg = el('div');
+  go.addEventListener('click', async () => {
+    go.disabled = true; msg.replaceChildren();
+    try {
+      const res = await post(`/api/research/export?days=${sel.value}`);
+      if (!res.ok) throw new Error(res.status);
+      const blob = await res.blob();
+      const name = /filename="?([^";]+)/.exec(res.headers.get('Content-Disposition') || '')?.[1] || 'netmonitor-export.json.gz';
+      const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.append(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+      msg.append(el('p', 'okline', `Saved ${name}.`), el('p', '', st.sendInstructions || `If you decide to share it, send the file to ${st.contactEmail}.`));
+    } catch { msg.append(el('p', 'notice', 'The download failed. Check that you have agreed above.')); }
+    go.disabled = !st.consentGranted;
+  });
+  dl.append(sel, go); host.append(dl, msg);
+  if (!st.consentGranted) host.append(el('p', 'muted', 'Agree above to enable the download.'));
+
+  // identity
+  host.append(el('h3', '', 'Your installation code'));
+  const idRow = el('div', 'row'); idRow.append(el('code', 'mono', st.installId));
+  const reset = el('button', 'btn', 'Create a new code');
+  reset.addEventListener('click', async () => { if (confirm('A new code means future files cannot be linked to earlier ones. Continue?')) { const r = await post('/api/research/reset-id'); renderResearch(await r.json()); } });
+  idRow.append(reset); host.append(idRow, el('p', 'muted', 'Quote this code to the contact address if you ever want data you shared to be deleted.'));
+}
+
 /* ---------- wiring ---------- */
+$('shareBtn').addEventListener('click', openResearch);
+$('rClose').addEventListener('click', () => $('research').close());
 $('search').addEventListener('input', e => { query = e.target.value; shown = PAGE; renderTable(); });
 for (const b of $('chips').children) b.addEventListener('click', () => setFilter(b.dataset.f));
 for (const th of document.querySelectorAll('th[data-sort]')) th.addEventListener('click', () => {

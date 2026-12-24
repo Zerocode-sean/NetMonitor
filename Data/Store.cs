@@ -11,11 +11,34 @@ public sealed class Store
     public Store(IOptions<ScannerOptions> options) =>
         _connectionString = new SqliteConnectionStringBuilder { DataSource = options.Value.DbPath }.ToString();
 
+    // schema.sql is version 1. Every later change to the database goes here as a numbered step, so a database created by
+    // an older release is upgraded in place, once, when a newer release starts. Never edit a step that has shipped.
+    private static readonly (int Version, string Sql)[] Migrations =
+    {
+        (2, @"
+            ALTER TABLE devices ADD COLUMN network_id TEXT;
+            ALTER TABLE scans ADD COLUMN network_id TEXT;
+            ALTER TABLE predictions ADD COLUMN verdict TEXT;
+            ALTER TABLE predictions ADD COLUMN verdict_at INTEGER;
+            CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+            CREATE INDEX IF NOT EXISTS idx_scans_net_start ON scans(network_id, started_at);"),
+        (3, @"ALTER TABLE scans ADD COLUMN link_type TEXT;")
+    };
+
     public void Initialise()
     {
         var schema = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "Data", "schema.sql"));
         using var conn = Open();
-        Exec(conn, null, schema);
+        Exec(conn, null, schema);   // version 1; harmless on an existing database
+
+        long version = Query(conn, "PRAGMA user_version", r => r.GetInt64(0)).First();
+        foreach (var (to, sql) in Migrations.Where(m => m.Version > version).OrderBy(m => m.Version))
+        {
+            using var tx = conn.BeginTransaction();
+            Exec(conn, tx, sql);
+            Exec(conn, tx, $"PRAGMA user_version = {to}");
+            tx.Commit();
+        }
     }
 
     /// <summary>Persists one full sweep atomically: scan row, per-device readings,
@@ -23,15 +46,15 @@ public sealed class Store
     public void SaveScan(
         long startedAt, long finishedAt, string subnet, int probed,
         IReadOnlyList<HostResult> results, IReadOnlyDictionary<string, string> arp, int missesBeforeOffline,
-        int reassociationMinutes = 10)
+        string networkId, int reassociationMinutes = 10, string? linkType = null)
     {
         using var conn = Open();
         using var tx = conn.BeginTransaction();
 
         var up = results.Where(r => r.IsUpGiven(arp)).ToList();
         long scanId = InsertId(conn, tx,
-            "INSERT INTO scans(started_at, finished_at, subnet, hosts_probed, hosts_up) VALUES($s,$f,$n,$p,$u)",
-            ("$s", startedAt), ("$f", finishedAt), ("$n", subnet), ("$p", probed), ("$u", up.Count));
+            "INSERT INTO scans(started_at, finished_at, subnet, hosts_probed, hosts_up, network_id, link_type) VALUES($s,$f,$n,$p,$u,$net,$link)",
+            ("$s", startedAt), ("$f", finishedAt), ("$n", subnet), ("$p", probed), ("$u", up.Count), ("$net", networkId), ("$link", linkType));
 
         long ts = startedAt;
         var devices = LoadDevices(conn, tx);
@@ -42,7 +65,7 @@ public sealed class Store
         foreach (var r in up)
         {
             arp.TryGetValue(r.Ip, out var mac);
-            var key = mac ?? $"ip:{r.Ip}";
+            var key = mac ?? PlaceholderKey(networkId, r.Ip);
 
             // Work out which known device this is: first by exact key (MAC, or placeholder for this address), then by
             // address, if a known device was at this address very recently. The second step covers two cases: the OS gave
@@ -51,7 +74,7 @@ public sealed class Store
             if (match is null)
             {
                 var sameIp = devices.Values
-                    .Where(x => x.Ip == r.Ip && !seen.Contains(x.Id) && ts - x.LastSeen <= window)
+                    .Where(x => x.NetworkId == networkId && x.Ip == r.Ip && !seen.Contains(x.Id) && ts - x.LastSeen <= window)
                     .OrderBy(x => x.Key.StartsWith("ip:") ? 1 : 0)   // a device with a real MAC beats a no-MAC placeholder
                     .ThenByDescending(x => x.LastSeen)
                     .FirstOrDefault();
@@ -75,9 +98,9 @@ public sealed class Store
             if (match is null)
             {
                 id = InsertId(conn, tx,
-                    @"INSERT INTO devices(device_key, mac, ip, is_randomized_mac, first_seen, last_seen, current_status, status_since)
-                      VALUES($k,$m,$ip,$rnd,$ts,$ts,'online',$ts)",
-                    ("$k", key), ("$m", mac), ("$ip", r.Ip), ("$rnd", IsRandomized(mac) ? 1 : 0), ("$ts", ts));
+                    @"INSERT INTO devices(device_key, mac, ip, is_randomized_mac, first_seen, last_seen, current_status, status_since, network_id)
+                      VALUES($k,$m,$ip,$rnd,$ts,$ts,'online',$ts,$net)",
+                    ("$k", key), ("$m", mac), ("$ip", r.Ip), ("$rnd", IsRandomized(mac) ? 1 : 0), ("$ts", ts), ("$net", networkId));
                 LogEvent(conn, tx, id, ts, "NEW_DEVICE", null, r.Ip);
             }
             else
@@ -88,8 +111,8 @@ public sealed class Store
                     LogEvent(conn, tx, id, ts, "CAME_ONLINE", ts - match.StatusSince, null);
 
                 Exec(conn, tx,
-                    "UPDATE devices SET ip=$ip, last_seen=$ts, miss_count=0, current_status='online', status_since=$since WHERE id=$id",
-                    ("$ip", r.Ip), ("$ts", ts), ("$since", since), ("$id", id));
+                    "UPDATE devices SET ip=$ip, last_seen=$ts, miss_count=0, current_status='online', status_since=$since, network_id=$net WHERE id=$id",
+                    ("$ip", r.Ip), ("$ts", ts), ("$since", since), ("$net", networkId), ("$id", id));
             }
             seen.Add(id);
 
@@ -97,7 +120,7 @@ public sealed class Store
             // was there recently. Once the real MAC shows up at that address, fold the placeholder into the device.
             if (mac is not null)
             {
-                foreach (var ghost in devices.Values.Where(x => x.Key == $"ip:{r.Ip}" && x.Id != id).ToList())
+                foreach (var ghost in devices.Values.Where(x => x.NetworkId == networkId && x.Key == PlaceholderKey(networkId, r.Ip) && x.Id != id).ToList())
                 {
                     MergeDevice(conn, tx, id, ghost.Id);
                     devices.Remove(ghost.Key);
@@ -112,9 +135,10 @@ public sealed class Store
                 ("$h", r.PortOpen(80) ? 1 : 0), ("$hs", r.PortOpen(443) ? 1 : 0), ("$dns", r.PortOpen(53) ? 1 : 0));
         }
 
-        // 2) Known devices that did NOT answer: record the miss (history matters for presence profiles),
+        // 2) Known devices on THIS network that did NOT answer: record the miss (history matters for presence profiles),
         //    and flip to offline only after N consecutive misses to avoid flapping on a single dropped scan.
-        foreach (var d in devices.Values.Where(d => !seen.Contains(d.Id)))
+        //    Devices last seen on another network are left alone: being somewhere else is not an outage.
+        foreach (var d in devices.Values.Where(d => !seen.Contains(d.Id) && d.NetworkId == networkId))
         {
             Exec(conn, tx,
                 "INSERT INTO readings(scan_id, device_id, ts, status, loss_pct) VALUES($sc,$d,$ts,'down',100)",
@@ -123,10 +147,15 @@ public sealed class Store
             int misses = d.MissCount + 1;
             if (d.Status == "online" && misses >= missesBeforeOffline)
             {
-                // Outage is dated from the last time we saw the device up (conservative start).
+                // The outage starts at the first scan that could have seen the device and did not. That is the scan right
+                // after it was last seen, except after a break (the app was closed, or this computer was on another network),
+                // when it is the first scan after the break, so time nobody was watching never counts as downtime.
+                long outageStart = ScalarNullableLong(conn, tx,
+                    "SELECT MIN(started_at) FROM scans WHERE network_id=$n AND started_at > $l",
+                    ("$n", networkId), ("$l", d.LastSeen)) ?? ts;
                 Exec(conn, tx,
                     "UPDATE devices SET current_status='offline', status_since=$since, miss_count=$m WHERE id=$id",
-                    ("$since", d.LastSeen), ("$m", misses), ("$id", d.Id));
+                    ("$since", outageStart), ("$m", misses), ("$id", d.Id));
                 LogEvent(conn, tx, d.Id, ts, "WENT_OFFLINE", null, null);
             }
             else
@@ -173,19 +202,106 @@ public sealed class Store
             ("$d", deviceId), ("$b", beforeTs));
     }
 
+    // ---- settings and research export ----------------------------------------------------------
+
+    public string? GetSetting(string key)
+    {
+        using var conn = Open();
+        return Query(conn, "SELECT value FROM settings WHERE key=$k", r => r.GetString(0), ("$k", key)).FirstOrDefault();
+    }
+
+    public void SetSetting(string key, string value)
+    {
+        using var conn = Open();
+        Exec(conn, null, "INSERT INTO settings(key, value) VALUES($k,$v) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            ("$k", key), ("$v", value));
+    }
+
+    public IReadOnlyList<ExportDevice> GetExportDevices()
+    {
+        using var conn = Open();
+        return Query(conn, "SELECT id, device_key, network_id, is_randomized_mac, first_seen FROM devices ORDER BY id",
+            r => new ExportDevice(r.GetInt64(0), r.GetString(1), r.IsDBNull(2) ? null : r.GetString(2), r.GetInt64(3) != 0, r.GetInt64(4)));
+    }
+
+    public IReadOnlyList<ExportNetwork> GetExportNetworks()
+    {
+        using var conn = Open();
+        return Query(conn,
+            @"SELECT d.network_id, MIN(d.first_seen), MAX(d.last_seen),
+                     (SELECT s.link_type FROM scans s WHERE s.network_id = d.network_id AND s.link_type IS NOT NULL
+                      ORDER BY s.started_at DESC LIMIT 1)
+              FROM devices d WHERE d.network_id IS NOT NULL GROUP BY d.network_id ORDER BY MIN(d.first_seen)",
+            r => new ExportNetwork(r.GetString(0), r.GetInt64(1), r.GetInt64(2), r.IsDBNull(3) ? null : r.GetString(3)));
+    }
+
+    /// <summary>Raw readings in a time range, grouped by device then time, streamed so a large history is never held in memory.</summary>
+    public IEnumerable<RawReading> StreamReadings(long from, long to)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT device_id, ts, status, latency_ms, loss_pct FROM readings WHERE ts >= $f AND ts < $t ORDER BY device_id, ts";
+        cmd.Parameters.AddWithValue("$f", from);
+        cmd.Parameters.AddWithValue("$t", to);
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+            yield return new RawReading(r.GetInt64(0), r.GetInt64(1), r.GetString(2), NullableDouble(r, 3), NullableDouble(r, 4));
+    }
+
+    public IEnumerable<HourlyRow> StreamHourlyRows(long from, long to)
+    {
+        using var conn = Open();
+        using var cmd = conn.CreateCommand();
+        cmd.CommandText = @"SELECT device_id, hour_start, samples, up_samples, avg_latency_ms, max_latency_ms, avg_loss_pct
+                            FROM readings_hourly WHERE hour_start >= $f AND hour_start < $t ORDER BY device_id, hour_start";
+        cmd.Parameters.AddWithValue("$f", from);
+        cmd.Parameters.AddWithValue("$t", to);
+        using var r = cmd.ExecuteReader();
+        while (r.Read())
+            yield return new HourlyRow(r.GetInt64(0), r.GetInt64(1), (int)r.GetInt64(2), (int)r.GetInt64(3),
+                NullableDouble(r, 4), NullableDouble(r, 5), NullableDouble(r, 6));
+    }
+
+    public IReadOnlyList<ExportEvent> GetExportEvents(long from)
+    {
+        using var conn = Open();
+        return Query(conn, "SELECT device_id, ts, type, duration_s FROM events WHERE ts >= $f ORDER BY ts",
+            r => new ExportEvent(r.GetInt64(0), r.GetInt64(1), r.GetString(2), r.IsDBNull(3) ? null : r.GetInt64(3)), ("$f", from));
+    }
+
+    public IReadOnlyList<ExportAlert> GetExportAlerts(long from)
+    {
+        using var conn = Open();
+        return Query(conn, "SELECT device_id, ts, kind, risk_score, risk_level, verdict FROM predictions WHERE ts >= $f ORDER BY ts",
+            r => new ExportAlert(r.IsDBNull(0) ? null : r.GetInt64(0), r.GetInt64(1), r.GetString(2), NullableDouble(r, 3),
+                r.IsDBNull(4) ? null : r.GetString(4), r.IsDBNull(5) ? null : r.GetString(5)), ("$f", from));
+    }
+
+    /// <summary>How many 5-minute rows, hourly rows, events and alerts an export of this range would contain.</summary>
+    public (long Series, long Hourly, long Events, long Alerts) CountExportRows(long from, long to)
+    {
+        using var conn = Open();
+        long One(string sql, params (string, object?)[] ps) => Query(conn, sql, r => r.GetInt64(0), ps).First();
+        return (
+            One("SELECT COUNT(*) FROM (SELECT 1 FROM readings WHERE ts >= $f AND ts < $t GROUP BY device_id, ts/300)", ("$f", from), ("$t", to)),
+            One("SELECT COUNT(*) FROM readings_hourly WHERE hour_start >= $f AND hour_start < $t", ("$f", from), ("$t", to)),
+            One("SELECT COUNT(*) FROM events WHERE ts >= $f", ("$f", from)),
+            One("SELECT COUNT(*) FROM predictions WHERE ts >= $f", ("$f", from)));
+    }
+
     public IReadOnlyList<DeviceDto> GetDevices()
     {
         using var conn = Open();
         using var cmd = conn.CreateCommand();
         cmd.CommandText =
-            "SELECT id, mac, ip, label, current_status, status_since, last_seen, is_randomized_mac FROM devices ORDER BY ip";
+            "SELECT id, mac, ip, label, current_status, status_since, last_seen, is_randomized_mac, network_id FROM devices ORDER BY ip";
         using var r = cmd.ExecuteReader();
         var list = new List<DeviceDto>();
         while (r.Read())
             list.Add(new DeviceDto(
                 r.GetInt64(0), r.IsDBNull(1) ? null : r.GetString(1), r.GetString(2),
                 r.IsDBNull(3) ? null : r.GetString(3), r.GetString(4),
-                r.GetInt64(5), r.GetInt64(6), r.GetInt32(7) == 1));
+                r.GetInt64(5), r.GetInt64(6), r.GetInt32(7) == 1, r.IsDBNull(8) ? null : r.GetString(8)));
         return list;
     }
 
@@ -312,6 +428,20 @@ public sealed class Store
     // ---- helpers -----------------------------------------------------------------------------
 
     // Locally-administered bit (0x02 in the first octet) marks randomised/private MACs.
+    /// <summary>Key for a device whose MAC could not be read. It includes the network, because the same address on two
+    /// different networks is two different devices.</summary>
+    private static string PlaceholderKey(string networkId, string ip) => $"ip:{networkId}|{ip}";
+
+    private static long? ScalarNullableLong(SqliteConnection c, SqliteTransaction tx, string sql, params (string Name, object? Value)[] ps)
+    {
+        using var cmd = c.CreateCommand();
+        cmd.Transaction = tx;
+        cmd.CommandText = sql;
+        foreach (var (n, v) in ps) cmd.Parameters.AddWithValue(n, v ?? DBNull.Value);
+        var result = cmd.ExecuteScalar();
+        return result is null or DBNull ? null : Convert.ToInt64(result);
+    }
+
     private static bool IsRandomized(string? mac) =>
         mac is { Length: >= 2 } && (Convert.ToInt32(mac[..2], 16) & 0x02) != 0;
 
@@ -340,11 +470,12 @@ public sealed class Store
         var map = new Dictionary<string, DeviceRow>();
         using var cmd = c.CreateCommand();
         cmd.Transaction = tx;
-        cmd.CommandText = "SELECT id, device_key, current_status, miss_count, last_seen, status_since, ip FROM devices";
+        cmd.CommandText = "SELECT id, device_key, current_status, miss_count, last_seen, status_since, ip, network_id FROM devices";
         using var r = cmd.ExecuteReader();
         while (r.Read())
             map[r.GetString(1)] = new DeviceRow(
-                r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetInt32(3), r.GetInt64(4), r.GetInt64(5), r.GetString(6));
+                r.GetInt64(0), r.GetString(1), r.GetString(2), r.GetInt32(3), r.GetInt64(4), r.GetInt64(5), r.GetString(6),
+                r.IsDBNull(7) ? null : r.GetString(7));
         return map;
     }
 

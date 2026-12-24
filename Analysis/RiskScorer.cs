@@ -54,11 +54,11 @@ public sealed class RiskScorer(Store store, IOptions<RiskOptions> riskOptions, I
     /// <summary>Current risk for every online device, highest first (served at /api/risk). Uses the assessments made at
     /// the last scan, so the dashboard can poll this often without touching the database for every device; a device that
     /// has no assessment yet (just after start-up) is assessed on the spot.</summary>
-    public IReadOnlyList<DeviceRisk> AssessAll()
+    public IReadOnlyList<DeviceRisk> AssessAll(string? networkId = null)
     {
         long now = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
         return store.GetDevices()
-            .Where(d => d.Status == "online")
+            .Where(d => d.Status == "online" && (networkId is null || d.NetworkId == networkId))
             .Select(d => new DeviceRisk(d.Id, d.Label ?? d.Ip, _latest.TryGetValue(d.Id, out var cached) ? cached : Assess(d.Id, now)))
             .OrderByDescending(x => x.Risk.Score)
             .ToList();
